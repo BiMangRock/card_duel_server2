@@ -11,6 +11,11 @@ const CHEAT_TIERS = {            // 배당% → 치트 개수. v98: 치트 값�
   400:{count:3, level:0},
   500:{count:5, level:0},
 };
+// v177 상급(학습 AI) 배팅: 배당 100% 마다 치트 1개 (100% → 1개 … 2000% → 20개).
+//  상급은 배당 단계가 중급과 달라서, 중급용 minTier 제한 없이 배팅용 치트 전부에서 뽑는다 (보스 전용 제외 · 같은 group 은 하나만 → 최대 26개)
+const HARD_CHEAT_TIERS = {};
+for (let p = 100; p <= 2000; p += 100) HARD_CHEAT_TIERS[p] = { count: p / 100, level: 0, anyTier: true };
+const cheatTable = key => (key === 'hard' ? HARD_CHEAT_TIERS : CHEAT_TIERS);   // 난이도 → 배당표
 const CHEATS = [   // v98: 값 하나짜리 켜짐/꺼짐 치트. minTier 로 센 치트가 낮은 배당에 뜨지 않게 막는다. group 이 같으면 하나만 뽑는다.
   {id:'hp',              icon:'❤️', name:'강인한 영웅',   minTier:200, levels:[30],    desc:v=>`영웅의 체력이 ${v} 늘어납니다`},
   {id:'startMana',       icon:'💧', name:'앞선 출발',     minTier:200, levels:[3],     desc:v=>`첫 턴부터 마나 ${v}${ro(v)} 시작합니다`,          group:'economy'},
@@ -84,15 +89,15 @@ function cheatValueFor(c, vals){
   const k=Math.round((Math.min(r[1], Math.max(r[0], v))-r[0])/r[2]); return Math.round((r[0]+k*r[2])*1000)/1000;
 }
 const cheatValue = (c, level) => c.levels[Math.min(Math.max(level,0), c.levels.length-1)];
-function cheatCandidates(tier){
-  const t=CHEAT_TIERS[tier]; if(!t || t.count<=0) return [];
-  return CHEATS.filter(c=>!c.bossOnly && c.minTier<=tier).map(c=>{ const v=cheatValue(c, t.level); return {id:c.id, icon:c.icon||'', name:c.name, value:v, desc:c.desc(v), group:c.group||null}; });
+function cheatCandidates(tier, table=CHEAT_TIERS){
+  const t=table[tier]; if(!t || t.count<=0) return [];
+  return CHEATS.filter(c=>!c.bossOnly && (t.anyTier || c.minTier<=tier)).map(c=>{ const v=cheatValue(c, t.level); return {id:c.id, icon:c.icon||'', name:c.name, value:v, desc:c.desc(v), group:c.group||null}; });
 }
 // → {mods:{...}, list:[{id,name,desc}]}
-function rollCheats(tier, rng=Math.random){
-  const t=CHEAT_TIERS[tier], out={mods:{}, list:[]};
+function rollCheats(tier, rng=Math.random, table=CHEAT_TIERS){
+  const t=table[tier], out={mods:{}, list:[]};
   if(!t || t.count<=0) return out;
-  const pool=cheatCandidates(tier);
+  const pool=cheatCandidates(tier, table);
   for(let i=pool.length-1;i>0;i--){ const j=Math.floor(rng()*(i+1)); [pool[i],pool[j]]=[pool[j],pool[i]]; }
   const usedGroups=new Set();
   for(const c of pool){
@@ -137,4 +142,4 @@ function cleanUnique(b){
 }
 const uniqueOf = b => { const u = cleanUnique(b).unique; return UNIQUE_LIST.find(x => x.id === u) || null; };
 
-if (typeof module !== 'undefined') { module.exports = { CHEAT_TIERS, CHEATS, cheatValue, cheatCandidates, rollCheats, cheatRange, cheatValueFor, cleanCheatVals, cleanBossPower, bossPowerOf, PHASE_EXCLUDE, phaseGainPool, PHASE_PICK, phasePickPool, UNIQUE_LIST, cleanUnique, uniqueOf }; }
+if (typeof module !== 'undefined') { module.exports = { CHEAT_TIERS, HARD_CHEAT_TIERS, cheatTable, CHEATS, cheatValue, cheatCandidates, rollCheats, cheatRange, cheatValueFor, cleanCheatVals, cleanBossPower, bossPowerOf, PHASE_EXCLUDE, phaseGainPool, PHASE_PICK, phasePickPool, UNIQUE_LIST, cleanUnique, uniqueOf }; }

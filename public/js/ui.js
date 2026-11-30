@@ -19,6 +19,14 @@ const Host = {
     return {ok:r.ok, error:r.error, events:r.events};
   }
 };
+// v177 상급 AI = 학습 모델(ECON.HARD_MODEL). 처음 고를 때 한 번 불러와서 계속 쓴다. 실패하면 중급2 규칙으로 대신 싸우고 이유를 전투 기록에 남긴다
+const HardAI = { bot:null, note:'', loading:null,
+  ensure(){ if(this.bot) return Promise.resolve(this.bot);
+    return this.loading || (this.loading = loadBossModel(ECON.HARD_MODEL).then(b=>{ this.bot=b; this.note=''; return b; })
+      .catch(e=>{ console.warn('상급 모델', e); this.note='⚠ 학습 모델을 불러오지 못해 중급2 AI로 대신해요: '+e.message; this.loading=null; return null; })); } };
+const isHard = () => curKey==='hard';
+const betTiersOf = () => isHard() ? ECON.HARD_BET_TIERS : ECON.BET_TIERS;
+const cheatTableOf = () => cheatTable(isHard() ? 'hard' : '');
 // 난이도 → 상대 Player. bot:null 이면 아직 구현 전이라 선택할 수 없다.
 const DIFFICULTY = {
   easy:   {label:'초급', desc:'무작위로 둔다',      bot:BotPlayers.random, who:'견습생 토비', face:'/images/ai/easy.webp',
@@ -27,7 +35,8 @@ const DIFFICULTY = {
            hello:['한 잔 걸고 한 판 어때?', '이 자리는 내 단골석이라고.', '크하하, 덤벼 보게!']},
   normal2:{label:'중급2', desc:'한 수 앞을 본다', bot:BotPlayers.rule2, who:'외눈 카드꾼 그렌', face:'/images/ai/normal2.webp',
            hello:['네 패는 이미 다 보인다.', '한 수 앞을 못 보면 끝이지.', '앉아라. 오래 걸리진 않을 거다.']},
-  hard:   {label:'상급', desc:'학습한 AI',               bot:null},   // TODO: 학습한 정책(BotPlayer)이 준비되면 연결
+  hard:   {label:'상급', desc:'학습한 AI (DQN)',          bot:{decide:v=>(HardAI.bot||BotPlayers.rule2).decide(v)}, who:'학습한 AI · 강화학습 DQN',
+           hello:['수만 판을 두고 왔다.', '네 수는 이미 계산해 뒀어.', '배팅은 높을수록 재밌지.']},   // v177 학습 모델 (모델을 못 불러오면 중급2 규칙으로 대신)
 };
 // v153 터치에서 확실히 눌리는 카드 선택 (멀리건 · 발견 공용)
 //  · 폰·태블릿에서 카드를 눌러도 선택이 안 되던 문제: 예전엔 click 이벤트에만 기대서, 길게 누르기(카드 설명) · 끌기 처리가
@@ -2471,7 +2480,7 @@ function modeGuidePages(){
   const B=ECON.BET_TIERS;
   return {
     ai:[
-      {t:'🤖 AI 대전', s:gboxes([['🎲','초급<br>무작위로 행동'],['📏','중급<br>규칙대로 행동'],['🧠','중급2<br>한 수 앞을 계산']]),
+      {t:'🤖 AI 대전', s:gboxes([['🎲','초급<br>무작위로 행동'],['📏','중급<br>규칙대로 행동'],['🧠','중급2<br>한 수 앞을 계산'],['🤖','상급<br>학습한 AI (DQN)']]),
        x:`<p>내 덱으로 AI와 싸운다. 초급은 이기면 ${ECON.EASY_WIN}골드.</p>`},
       {t:'일반 모드와 배팅 모드', s:gboxes([['🆓','일반 모드<br>참가비 없음'],['🎲','배팅 모드<br>골드를 건다']]),
        x:`<p><b>일반 모드</b>는 이길수록 보상이 오르고 질수록 내려간다. 매일 새벽 ${ECON.RESET_HOUR}시에 ${ECON.POOL_START}골드로 돌아온다.</p><p><b>배팅 모드</b>는 지면 건 골드를 잃는다. 배당 200%부터 AI가 치트를 받는다.</p>`}],
@@ -2479,7 +2488,7 @@ function modeGuidePages(){
       {t:'🎲 배팅 모드', s:gsteps([[ICO('gold','골드'),'금액<br>정하기'],['📈','배당<br>고르기'],['⚔️','대전'],['🏆','이기면<br>건 금액 × 배당']]),
        x:`<p>도중에 나가면 건 골드를 돌려받지 못한다.</p>`},
       {t:'😈 치트', s:gboxes(tiers),
-       x:`<p>배당이 높을수록 AI가 치트를 더 받는다.</p>`}],
+       x:`<p>배당이 높을수록 AI가 치트를 더 받는다. 상급(학습 AI)은 100%~2000%, 100%마다 치트 1개.</p>`}],
     pvp:[
       {t:'⚔️ 유저 대전', s:gsteps([['🔎','상대<br>찾기'],['🔄',`멀리건<br>${sec(P.MULLIGAN_MS)}초`],['⏱',`한 턴<br>${sec(P.TURN_MS)}초`],['🏆',`승리<br>${P.WIN_GOLD}골드`]]),
        x:`<p>시간 초과로 ${P.MAX_TIMEOUTS}번 연속 넘어가면 진다. 연결이 끊기면 ${sec(P.RECONNECT_MS)}초 안에 돌아와야 한다.</p>`},
@@ -2587,7 +2596,7 @@ function buildDifficultyButtons(){
     b.innerHTML=d.face ? `<img class="df-face" src="${d.face}" alt="" draggable="false"><span class="df-txt"><b>${d.label}</b><small>${escHtml(d.who||'')}</small></span>` : `${d.label}${d.bot?'':'<span class="soon">준비 중</span>'}`;   // v175 상대 얼굴 · 이름
     if(d.face) b.classList.add('df-btn');
     b.disabled=!d.bot;
-    b.onclick=()=> (key==='normal' || key==='normal2') ? openPlayMode(key) : startGame(key,{mode:'normal'});
+    b.onclick=()=> (key==='normal' || key==='normal2' || key==='hard') ? openPlayMode(key) : startGame(key,{mode:'normal'});   // v177 상급도 일반/배팅
     box.appendChild(b);
   }
 }
@@ -2623,7 +2632,8 @@ function refreshBetUI(){
 }
 function buildTierToggle(){
   const box=$('tierToggle'); box.innerHTML='';
-  ECON.BET_TIERS.forEach(t=>{
+  box.classList.toggle('many', betTiersOf().length>6);   // v177
+  betTiersOf().forEach(t=>{
     const b=document.createElement('button'); b.textContent=t+'%'; b.className=t===betTier?'on':'';
     b.onclick=()=>{ betTier=t; refreshBetUI(); };
     box.appendChild(b);
@@ -2631,7 +2641,7 @@ function buildTierToggle(){
   $('betTierLabel').textContent=`${betTier}%`;
 }
 function renderCheatInfo(){
-  const box=$('cheatInfo'), t=CHEAT_TIERS[betTier], cands=cheatCandidates(betTier);
+  const box=$('cheatInfo'), t=cheatTableOf()[betTier], cands=cheatCandidates(betTier, cheatTableOf());
   if(!t || t.count<=0){ box.textContent=''; return; }
   box.innerHTML=`상대 AI가 아래 후보 중 치트 <b>${t.count}개</b>를 받아요<br>`+cands.map(c=>`<span class="chip" tabindex="0" data-tip="${c.desc}">${c.icon?c.icon+' ':''}${c.name}</span>`).join('');
 }
@@ -2641,7 +2651,7 @@ function setBet(x){
   refreshBetUI();
 }
 function openBetScreen(){
-  betTier=ECON.BET_DEFAULT;
+  betTier=isHard() ? ECON.HARD_BET_DEFAULT : ECON.BET_DEFAULT;
   const {min,max}=betBounds();
   $('betInput').value=Math.min(max, Math.max(min, Math.floor(max/2)||min));
   refreshBetUI(); showScreen('bet');
@@ -2654,7 +2664,7 @@ async function confirmBet(){
   const placed=Economy.placeBet(Economy.get(), amount);
   if(!placed){ refreshBetUI(); return; }
   Economy.set(placed);                         // 시작 시점에 차감하고 즉시 저장
-  const roll=rollCheats(betTier);              // v163 특성을 먼저 뽑아 보여 준다 (배팅금은 이미 걸림 → 취소 없이 대전 시작만)
+  const roll=rollCheats(betTier, Math.random, cheatTableOf());              // v163 특성을 먼저 뽑아 보여 준다 (배팅금은 이미 걸림 → 취소 없이 대전 시작만)
   if(roll.list.length) await showBetRoll(roll, betTier);
   startGame(curKey, {mode:'bet', bet:amount, tier:betTier, roll});
 }
@@ -2663,9 +2673,10 @@ function startGame(key, opts={}){
   const d=DIFFICULTY[key];
   if(!d || !d.bot) return;
   if(!opts.preloaded){ Preload.ensure().then(()=>startGame(key, {...opts, preloaded:true})); return; }   // v138 그림을 전부 받은 뒤 시작
+  if(key==='hard' && !opts.modelReady){ HardAI.ensure().then(()=>startGame(key, {...opts, modelReady:true})); return; }   // v177 상급: 학습 모델을 먼저 불러온다
   const mode=opts.mode||'normal', sv=Economy.get();
   const tier = mode==='bet' ? (opts.tier||ECON.BET_DEFAULT) : 0;
-  const roll = mode==='bet' ? (opts.roll || rollCheats(tier)) : {mods:{}, list:[]};   // v163 배팅 화면에서 미리 뽑아 보여 준 특성
+  const roll = mode==='bet' ? (opts.roll || rollCheats(tier, Math.random, cheatTable(key==='hard'?'hard':''))) : {mods:{}, list:[]};   // v163 배팅 화면에서 미리 뽑아 보여 준 특성
   game={key, mode, bet:mode==='bet'?(opts.bet||0):0, tier, cheats:roll.list, pool:Economy.poolNow(sv), settled:false, result:null};
   QStats.start(); setTimeout(aiGreet, 0);   // v132
   Bot=d.bot;
@@ -2684,6 +2695,7 @@ function startGame(key, opts={}){
   updateWallet();
   const iFirst = Host.state.first===MY;
   logLine(`게임 시작, ${d.label} AI` + (iFirst ? ', 선공' : ', 후공'));
+  if(key==='hard') logLine(HardAI.note || `상급 AI: 학습 모델 (${HardAI.bot && HardAI.bot.from || ''})`);   // v177
   $('diffBadge').textContent += iFirst ? ', 선공' : ', 후공';
   if(game.cheats.length) logLine('상대 치트: '+game.cheats.map(c=>c.desc).join(' / '));
   beginMatch();
@@ -4044,7 +4056,7 @@ function showBetRoll(roll, tier){
     m.innerHTML=`<div class="roll-box"><h3></h3><p class="roll-sub"></p><div class="roll-cards"></div><div class="brief-btns"><button type="button" class="btn-skip">바로 보기</button><button type="button" class="btn-go" disabled>대전 시작</button></div></div>`;
     m.querySelector('h3').textContent=`배당 ${tier}%`;
     m.querySelector('.roll-sub').textContent='배팅 완료';
-    const box=m.querySelector('.roll-cards'), names=cheatCandidates(tier).map(c=>c.name), slots=[];
+    const box=m.querySelector('.roll-cards'), names=cheatCandidates(tier, cheatTableOf()).map(c=>c.name), slots=[];
     roll.list.forEach(c=>{ const s=document.createElement('div'); s.className='roll-slot spinning'; s.innerHTML='<span class="rs-a"></span><b class="rs-b"></b><span class="rs-c"></span>'; box.appendChild(s); slots.push({s, c}); });
     let timer=null, k=0, revealed=0;
     const spin=()=>{ slots.forEach(({s},i)=>{ if(!s.classList.contains('spinning')) return; const pick=j=>names[(k+i*3+j+names.length)%names.length]||'?'; s.querySelector('.rs-a').textContent=pick(-1); s.querySelector('.rs-b').textContent=pick(0); s.querySelector('.rs-c').textContent=pick(1); }); k++; };
@@ -4053,7 +4065,9 @@ function showBetRoll(roll, tier){
       const card=traitCard(t, {isNew:!codexHas(t.id), cls:'pop'}); o.s.replaceWith(card); o.s=card; revealed++;
       if(revealed>=slots.length){ clearInterval(timer); m.querySelector('.btn-go').disabled=false; m.querySelector('.btn-skip').hidden=true; m.querySelector('.btn-go').focus(); } };
     timer=setInterval(spin, 70); spin();
-    slots.forEach((_,i)=>setTimeout(()=>reveal(i), 900+i*650));
+    const gap=slots.length>6 ? Math.max(120, Math.round(4000/slots.length)) : 650;   // v177 상급 배팅은 치트가 많다 → 빨리 공개 (전체 약 5초)
+    if(slots.length>6) box.classList.add('many');
+    slots.forEach((_,i)=>setTimeout(()=>reveal(i), 900+i*gap));
     m.querySelector('.btn-skip').onclick=()=>slots.forEach((_,i)=>reveal(i));
     m.querySelector('.btn-go').onclick=()=>{ clearInterval(timer); m.remove(); resolve(true); };
     document.body.appendChild(m);

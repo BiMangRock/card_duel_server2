@@ -8,6 +8,9 @@ const ECON = {
   BET_MAX_RATIO:1.0,                 // 배팅 최대 = 보유 골드의 100% (전액 배팅 가능). 한도를 다시 두려면 0.5 등으로
   BET_TIERS:[150,200,300,400,500],   // 선택 가능한 배당(%): 승리 시 순이익 = 건 금액 × 배당%
   BET_DEFAULT:150,
+  HARD_BET_TIERS:Array.from({length:20}, (_, i)=>(i+1)*100),   // v177 상급(학습 AI): 100% ~ 2000%, 100% 마다 치트 1개 (cheats.js HARD_CHEAT_TIERS)
+  HARD_BET_DEFAULT:100,
+  HARD_MODEL:'/models/hard_dqn.json',                          // v177 상급 AI 모델 (학습 프로젝트 card_rl2 의 DQN best.json)
 };
 const Economy = (() => {
   const pad = n => String(n).padStart(2,'0');
