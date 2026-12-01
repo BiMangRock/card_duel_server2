@@ -38,7 +38,7 @@ function fullBoard() {
       (SELECT COUNT(*) FROM pvp_matches m WHERE m.ranked=1 AND m.winner=u.id) AS wins,
       (SELECT COUNT(*) FROM pvp_matches m WHERE m.ranked=1 AND m.winner IS NOT NULL AND m.winner!=u.id AND (m.p0=u.id OR m.p1=u.id)) AS losses
     FROM users u LEFT JOIN rank_state r ON r.user_id=u.id`).all();
-  const list = rows.map(r => ({ id: r.id, name: r.nickname || r.username, username: r.username, tier: r.tier ?? 0, div: r.div ?? RANK.DIVS, stars: r.stars ?? 0, legendWins: r.legend_wins ?? 0,
+  const list = rows.map(r => ({ id: r.id, bot: isBot(r.username, r.nickname), name: r.nickname || r.username, username: r.username, tier: r.tier ?? 0, div: r.div ?? RANK.DIVS, stars: r.stars ?? 0, legendWins: r.legend_wins ?? 0,
     legendAt: r.legend_at, at: r.updated_at ?? Infinity, wins: r.wins, losses: r.losses }));
   list.sort((a, b) => b.tier - a.tier
     || (a.tier >= RANK.LEGEND ? (b.legendWins - a.legendWins) || ((a.legendAt ?? 0) - (b.legendAt ?? 0)) : (a.div - b.div) || (b.stars - a.stars))
@@ -47,17 +47,70 @@ function fullBoard() {
   boardCache = { at: Date.now(), users, list };
   return list;
 }
-const boardOut = x => ({ place: x.place, name: x.name, tier: x.tier, div: x.div, stars: x.stars, legendWins: x.legendWins, wins: x.wins, losses: x.losses });
-// 공개 순위 (로그인 없이): offset/limit 페이지 · q 이름 검색
-function publicBoard({ offset = 0, limit = 50, q = '' } = {}) {
-  const all = fullBoard(), qq = String(q || '').trim().toLowerCase().slice(0, 16);
-  const pool = qq ? all.filter(x => x.name.toLowerCase().includes(qq) || x.username.toLowerCase().includes(qq)) : all;   // v136 닉네임·아이디 둘 다 검색
+// v178 봇 계정 표시: 시연용 봇(card_bots) 아이디는 aibot01…, 부하 시험 계정은 sample1…, 봇 닉네임은 '봇_…' / '봇01_…'
+//  다른 규칙을 쓰려면 환경변수 PVP_BOT_RE (아이디·닉네임에 맞출 정규식)
+const BOT_RE = process.env.PVP_BOT_RE ? new RegExp(process.env.PVP_BOT_RE, 'i') : null;
+const isBot = (username, nickname) => BOT_RE ? BOT_RE.test(username || '') || BOT_RE.test(nickname || '')
+  : /^(aibot|sample)\d+$/i.test(username || '') || /^봇(_|\d)/.test(nickname || '');
+const boardOut = x => ({ place: x.place, name: x.name, tier: x.tier, div: x.div, stars: x.stars, legendWins: x.legendWins, wins: x.wins, losses: x.losses, bot: !!x.bot });
+// 목록 → 페이지: 검색(q) · 봇 빼기(bots=false 면 봇을 빼고 순위를 다시 매김) · offset/limit
+function pageOf(all, { offset = 0, limit = 50, q = '', bots = true } = {}) {
+  const qq = String(q || '').trim().toLowerCase().slice(0, 16);
+  let list = all;
+  if (!bots) list = all.filter(x => !x.bot).map((x, i) => ({ ...x, place: i + 1 }));
+  const pool = qq ? list.filter(x => x.name.toLowerCase().includes(qq) || x.username.toLowerCase().includes(qq)) : list;   // v136 닉네임·아이디 둘 다 검색
   const off = Math.max(0, Math.floor(Number(offset) || 0)), lim = Math.max(1, Math.min(100, Math.floor(Number(limit) || 50)));
-  const counts = RANK.TIERS.map(() => 0); for (const x of all) counts[x.tier]++;
-  return { total: all.length, matched: pool.length, offset: off, rows: pool.slice(off, off + lim).map(boardOut), counts };
+  return { list, pool, off, lim };
 }
+// 공개 순위 (로그인 없이): offset/limit 페이지 · q 이름 검색 · bots=false 봇 빼기
+function publicBoard({ offset = 0, limit = 50, q = '', bots = true } = {}) {
+  const all = fullBoard(), { list, pool, off, lim } = pageOf(all, { offset, limit, q, bots });
+  const counts = RANK.TIERS.map(() => 0); for (const x of list) counts[x.tier]++;
+  return { mode: 'rank', total: list.length, matched: pool.length, offset: off, rows: pool.slice(off, off + lim).map(boardOut), counts, bots: all.filter(x => x.bot).length };
+}
+
+// ---------- v178 일반전 순위 (승수 순 · 승률 순) ----------
+//  일반전 = ranked=0, friendly=0 (친구 대전 빼고). 무효(void) 판은 안 센다. 일반전을 한 판이라도 한 사람만 나온다.
+//  승률 순: 판 수가 적으면 1승 0패 = 100% 가 1등이 되므로, RATE_MIN 판 이상만 · 판 수를 반영한 승률(윌슨 95% 하한)로 줄 세운다.
+const RATE_MIN = Math.max(1, Number(process.env.PVP_RATE_MIN) || 20);
+function wilsonLow(w, n, z = 1.96) { if (!n) return 0; const p = w / n, d = 1 + z * z / n; return Math.max(0, (p + z * z / (2 * n) - z * Math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))) / d); }
+let normalCache = null;
+function normalStats() {
+  const users = db.prepare('SELECT COUNT(*) AS n FROM pvp_matches WHERE ranked=0 AND friendly=0').get().n;
+  if (normalCache && normalCache.n === users && Date.now() - normalCache.at < 5000) return normalCache.rows;
+  const rows = db.prepare(`SELECT u.id, u.username, u.nickname,
+      SUM(CASE WHEN m.winner=u.id THEN 1 ELSE 0 END) AS wins,
+      SUM(CASE WHEN m.winner IS NOT NULL AND m.winner!=u.id THEN 1 ELSE 0 END) AS losses,
+      SUM(CASE WHEN m.winner IS NULL THEN 1 ELSE 0 END) AS draws,
+      MAX(m.ended_at) AS last
+    FROM pvp_matches m JOIN users u ON (u.id=m.p0 OR u.id=m.p1)
+    WHERE m.ranked=0 AND m.friendly=0 AND m.reason!='void'
+    GROUP BY u.id`).all().map(r => {
+      const games = r.wins + r.losses + r.draws, score = r.wins + r.draws / 2;
+      return { id: r.id, username: r.username, name: r.nickname || r.username, wins: r.wins, losses: r.losses, draws: r.draws, games, last: r.last,
+        rate: games ? score / games : 0, low: wilsonLow(score, games), bot: isBot(r.username, r.nickname) };
+    });
+  normalCache = { at: Date.now(), n: users, rows };
+  return rows;
+}
+// sort: 'wins'(승수 순: 승 → 승률 → 판 수 적은 순) | 'rate'(승률 순: RATE_MIN 판 이상, 윌슨 하한 → 승수)
+function normalBoard(sort = 'wins') {
+  const all = normalStats();
+  const list = sort === 'rate'
+    ? all.filter(x => x.games >= RATE_MIN).sort((a, b) => (b.low - a.low) || (b.wins - a.wins) || (a.id - b.id))
+    : [...all].sort((a, b) => (b.wins - a.wins) || (b.rate - a.rate) || (a.games - b.games) || (a.id - b.id));
+  return list.map((x, i) => ({ ...x, place: i + 1 }));
+}
+const normalOut = x => ({ place: x.place, name: x.name, wins: x.wins, losses: x.losses, draws: x.draws, games: x.games, rate: +x.rate.toFixed(4), low: +x.low.toFixed(4), bot: !!x.bot });
+function publicNormalBoard({ sort = 'wins', offset = 0, limit = 50, q = '', bots = true } = {}) {
+  const s = sort === 'rate' ? 'rate' : 'wins', all = normalBoard(s), { list, pool, off, lim } = pageOf(all, { offset, limit, q, bots });
+  const players = normalStats().filter(x => bots || !x.bot);
+  return { mode: 'normal', sort: s, total: list.length, matched: pool.length, offset: off, rows: pool.slice(off, off + lim).map(normalOut),
+    players: players.length, rateMin: RATE_MIN, tooFew: s === 'rate' ? players.filter(x => x.games < RATE_MIN).length : 0, bots: normalStats().filter(x => x.bot).length };
+}
+const myNormalRow = (uid, sort = 'wins') => { const x = normalBoard(sort).find(y => y.id === uid); return x ? normalOut(x) : null; };
 const myBoardRow = uid => { const x = fullBoard().find(y => y.id === uid); return x ? boardOut(x) : null; };
-const invalidateBoard = () => { boardCache = null; };
+const invalidateBoard = () => { boardCache = null; normalCache = null; };
 // 순위표: 전설 목록(최대 limit명) + 등급별 인원
 function ranking(limit = 100) {
   const legends = db.prepare(`SELECT r.user_id, u.username, u.nickname, r.legend_wins, r.legend_at FROM rank_state r JOIN users u ON u.id=r.user_id
@@ -119,7 +172,7 @@ function settle(g) {
       return o;
     });
     db.exec('COMMIT');
-    boardCache = null;                                                                // v128 순위가 바뀌었을 수 있다
+    boardCache = null; normalCache = null;                                            // v128 순위가 바뀌었을 수 있다 (v178 일반전 순위도)
     if (g.replay) { try { saveReplay(String(g.matchId), g.uids, g.replay, now); } catch (e) { console.error('[pvp] 리플레이 저장 실패', e && e.message); } }   // v137 (실패해도 보상·기록은 그대로)
     return out;
   } catch (e) { try { db.exec('ROLLBACK'); } catch (_) {} throw e; }
@@ -170,4 +223,5 @@ function statsOf(uid) {
   return { record: { wins, losses, draws }, winGold: PVP.WIN_GOLD, rewardsToday: rewardsToday(uid, day), rank: rankOut(uid) };
 }
 
-module.exports = { saveReplay, replayList, replayGet, loadDeck, settle, statsOf, rankOf, rankOut, ranking, legendPlace, fullBoard, publicBoard, myBoardRow, invalidateBoard };
+module.exports = { saveReplay, replayList, replayGet, loadDeck, settle, statsOf, rankOf, rankOut, ranking, legendPlace, fullBoard, publicBoard, myBoardRow, invalidateBoard,
+  normalBoard, publicNormalBoard, myNormalRow, wilsonLow, isBot, RATE_MIN };

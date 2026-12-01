@@ -138,14 +138,16 @@ router.get('/pvp/replays/:id', (req, res) => {
   if (!r) return res.status(404).json({ error: '리플레이가 없어요. (계정마다 최근 판만 보관해요)' });
   res.set('Cache-Control', 'private, max-age=3600'); res.json(r);
 });
-router.get('/pvp/ranking', (req, res) => { res.set('Cache-Control', 'no-store'); res.json({ ...pvpdb.ranking(100), board: pvpdb.publicBoard({ limit: 100 }), me: pvpdb.rankOut(req.user.id), myRow: pvpdb.myBoardRow(req.user.id) }); });   // v127 순위표 (v128 전체 순위 + 내 순위)
+router.get('/pvp/ranking', (req, res) => { res.set('Cache-Control', 'no-store'); res.json({ ...pvpdb.ranking(100), board: pvpdb.publicBoard({ limit: 100 }), me: pvpdb.rankOut(req.user.id), myRow: pvpdb.myBoardRow(req.user.id), myNormal: pvpdb.myNormalRow(req.user.id) }); });   // v127 순위표 (v128 전체 순위 + 내 순위)
 // v128 공개 순위 (로그인 없이): GET /api/public/ranking?offset=0&limit=50&q=이름
+//  v178 mode=normal&sort=wins|rate → 일반전 순위 (승수 순 · 승률 순) · bots=0 → 봇 빼고
 const publicRouter = express.Router();
 const publicOk = makeBucket(60, 60000);
 publicRouter.get('/public/ranking', (req, res) => {
   const ip = req.ip || 'x'; if (!publicOk(ip)) return res.status(429).json({ error: '요청이 너무 많아요. 잠시 뒤 다시 해 주세요.' });
   res.set('Cache-Control', 'public, max-age=5');
-  res.json(pvpdb.publicBoard({ offset: req.query.offset, limit: req.query.limit, q: req.query.q }));
+  const o = { offset: req.query.offset, limit: req.query.limit, q: req.query.q, bots: req.query.bots !== '0' };
+  res.json(req.query.mode === 'normal' ? pvpdb.publicNormalBoard({ ...o, sort: req.query.sort }) : pvpdb.publicBoard(o));
 });
 
 // ---------- v148 웹소켓: GET /api/pvp/ws (Upgrade) ----------

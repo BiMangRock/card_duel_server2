@@ -210,7 +210,7 @@ const PvpClient = (() => {
     box.innerHTML = `<div class="rank-panel"><h3>순위표</h3><p class="sub">내 등급: ${rankLine(r.me)}${mine ? ` · 전체 ${B.total}명 중 <b>${mine.place}위</b>` : ''}</p>
       <table class="rank-table"><tr><th>순위</th><th>이름</th><th>등급</th><th>랭크 승/패</th></tr>${rows}</table>
       <h4>등급별 인원</h4><div class="rank-counts">${counts}</div>
-      <p class="sub">로그인 없이 보는 공개 순위: <a href="/ranking" target="_blank" rel="noopener">${location.origin}/ranking</a></p>
+      <p class="sub">로그인 없이 보는 공개 순위 (랭크전 등급 · 일반전 승수 · 일반전 승률): <a href="/ranking" target="_blank" rel="noopener">${location.origin}/ranking</a></p>
       <button type="button" class="menu-btn back">닫기</button></div>`;
     box.querySelector('button').onclick = () => box.classList.remove('show');
   }
