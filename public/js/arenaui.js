@@ -119,6 +119,10 @@ const Arena = (() => {
     const tbl = section('ar-reward-table');
     tbl.innerHTML = `<h4>보상</h4><div class="ar-rw">${ARENA.REWARDS.map((r, w) => `<span class="${w === ARENA.MAX_WINS ? 'top' : ''}"><b>${w}승</b>${esc(arenaRewardText(r))}</span>`).join('')}</div>`;
     box.appendChild(tbl);
+    const rt = section('ar-reward-table ar-rates');                    // v181 카드 등급 확률 공개
+    rt.innerHTML = `<h4>카드 등급 확률 <small>3장은 모두 같은 등급 · 모험 · 보스 카드 포함</small></h4><table class="ar-rate-tbl"><tr><th>등급</th><th>보통</th><th>${ARENA.GUARANTEE_PICKS.join('·')}번째 · 교체 카드</th><th>카드 수</th></tr>${
+      arenaRateTable().map(x => `<tr class="r${RARITY_ORDER.indexOf(x.rarity)}"><td>${esc(x.rarity)}</td><td>${x.normal}%</td><td>${x.guarantee ? x.guarantee + '%' : '-'}</td><td>${x.cards}장</td></tr>`).join('')}</table>`;
+    box.appendChild(rt);
     box.appendChild(section('ar-stats', s.runs ? `<span>최고 <b>${s.best}승</b></span><span>평균 <b>${s.avg}승</b></span><span>${ARENA.MAX_WINS}승 <b>${s.twelve}번</b></span><span>이번 주 최고 <b>${s.weekBest}승</b></span><span>참가 <b>${s.runs}번</b></span>` : '<span>아직 투기장 기록이 없어요.</span>'));
     const btns = section('ar-btns');
     if (st.free > 0) btns.appendChild(btn(`무료 입장 (오늘 ${st.free}번)`, 'primary', () => enter(true)));

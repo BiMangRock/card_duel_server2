@@ -14,6 +14,12 @@ const ARENA = {
   MAX_LOSSES: 3,                    // 이만큼 지면 끝
   DECK_SIZE: 30,
   OPTIONS: 3,                       // 한 번에 보여 주는 카드 · 영웅 능력 · 특성 수
+  // v181 투기장 전용 등급 확률 (1000분율, 합 1000). 상점 팩(700/220/65/15)보다 희귀 · 특급 · 전설이 훨씬 잘 나온다
+  //  보장 차례(희귀 이상)는 희귀 · 특급 · 전설만으로 다시 나눈다 → 희귀 54.5% · 특급 27.3% · 전설 18.2%
+  RATES: { '일반': 450, '희귀': 300, '특급': 150, '전설': 100 },
+  // v181 드래프트에 나오는 카드: 일반 카드 + 모험 전용 + 보스 전용 + 학사모(보상 전용) 전부. 직접 만든 카드만 뺀다
+  POOL_SCOPES: ['normal', 'adventure', 'boss'],
+  POOL_UNLOCK: true,
   GUARANTEE_PICKS: [1, 10, 20, 30], // 이 번째 고르기는 희귀 이상만 (1부터 셈)
   GUARANTEE_MIN: '희귀',
   SWAP_MIN: '희귀',                 // 이긴 뒤 보여 주는 교체 카드의 최소 등급
@@ -53,20 +59,21 @@ const ARENA_RARITIES = ['일반', '희귀', '특급', '전설'];
 // rng(n) → 0 이상 n 미만의 정수 (서버는 crypto.randomInt, 테스트는 시드 난수)
 const arenaShuffle = (a, rng) => { for (let i = a.length - 1; i > 0; i--) { const j = rng(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
-// 드래프트에 나오는 카드 (상점 팩과 같은 풀: 모험·보스 전용 · 직접 만든 카드 · 학사모 제외)
+// 드래프트에 나오는 카드 (v181: 일반 + 모험 전용 + 보스 전용 + 학사모. 직접 만든 카드는 제외)
+const arenaCardOk = c => !!(c && c.type && !c.custom && ARENA.POOL_SCOPES.includes(c.scope || 'normal') && (ARENA.POOL_UNLOCK || !c.unlock));
 let arenaPoolCache = null;
 function arenaPool() {
   if (arenaPoolCache && arenaPoolCache.src === ArenaDeps.CARD_POOL && arenaPoolCache.n === ArenaDeps.CARD_POOL.length) return arenaPoolCache.by;
   const by = {}; ARENA_RARITIES.forEach(r => { by[r] = []; });
-  for (const c of ArenaDeps.CARD_POOL) if (by[c.rarity] && ArenaDeps.shopCardOk(c)) by[c.rarity].push(c);
+  for (const c of ArenaDeps.CARD_POOL) if (by[c.rarity] && arenaCardOk(c)) by[c.rarity].push(c);
   arenaPoolCache = { src: ArenaDeps.CARD_POOL, n: ArenaDeps.CARD_POOL.length, by };
   return by;
 }
 function arenaRarity(rng, min) {
   const list = ARENA_RARITIES.slice(min ? ARENA_RARITIES.indexOf(min) : 0).filter(r => arenaPool()[r].length);
-  const total = list.reduce((s, r) => s + ArenaDeps.SHOP.RATES[r], 0);
+  const total = list.reduce((s, r) => s + ARENA.RATES[r], 0);
   let x = rng(total);
-  for (const r of list) { if (x < ArenaDeps.SHOP.RATES[r]) return r; x -= ArenaDeps.SHOP.RATES[r]; }
+  for (const r of list) { if (x < ARENA.RATES[r]) return r; x -= ARENA.RATES[r]; }
   return list[list.length - 1];
 }
 // 한 등급에서 서로 다른 카드 OPTIONS 장 (카드 이름 배열)
@@ -136,6 +143,12 @@ function arenaAfterWin(wins, buffs, rng) {
   if (wins < ARENA.MAX_WINS) out.push({ kind: 'swap', cards: arenaSwapOffer(rng) });
   return out;
 }
+// 등급 확률표 (%) — 보통 차례 · 보장 차례. 화면에 공개
+function arenaRateTable() {
+  const tot = ARENA_RARITIES.reduce((s, r) => s + ARENA.RATES[r], 0), g = ARENA_RARITIES.slice(ARENA_RARITIES.indexOf(ARENA.GUARANTEE_MIN));
+  const gt = g.reduce((s, r) => s + ARENA.RATES[r], 0), pct = (a, b) => Math.round(a / b * 1000) / 10;
+  return ARENA_RARITIES.map(r => ({ rarity: r, normal: pct(ARENA.RATES[r], tot), guarantee: g.includes(r) ? pct(ARENA.RATES[r], gt) : 0, cards: arenaPool()[r].length }));
+}
 const arenaReward = wins => ARENA.REWARDS[Math.max(0, Math.min(ARENA.REWARDS.length - 1, wins | 0))];
 const arenaRewardText = r => [r.gold ? `${r.gold}골드` : '', r.dust ? `가루 ${r.dust}` : '', r.packs ? `카드 팩 ${r.packs}개` : ''].filter(Boolean).join(' · ');
 
@@ -147,6 +160,6 @@ function arenaCurve(deck) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { ARENA, ARENA_RARITIES, arenaPool, arenaOffer, arenaSwapOffer, arenaHeroOptions, arenaAutoPick, arenaAiDeck, arenaAiCheatCount,
+  module.exports = { ARENA, ARENA_RARITIES, arenaPool, arenaCardOk, arenaRateTable, arenaOffer, arenaSwapOffer, arenaHeroOptions, arenaAutoPick, arenaAiDeck, arenaAiCheatCount,
     arenaBuffPool, arenaBuffOptions, arenaMods, arenaCheatInfo, arenaAfterWin, arenaReward, arenaRewardText, arenaCurve };
 }

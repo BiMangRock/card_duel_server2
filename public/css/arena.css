@@ -96,3 +96,10 @@
 
 .ar-peek{position:fixed; inset:0; z-index:4000; display:grid; place-items:center; background:rgba(8,6,14,.7); cursor:zoom-out;}
 .ar-peek .card{transform:scale(1.35); transform-origin:center; pointer-events:none;}
+
+/* v181 등급 확률표 */
+.ar-rate-tbl{width:100%; border-collapse:collapse; font-size:.84rem; color:var(--parch-d);}
+.ar-rate-tbl th{font-weight:400; color:var(--parch-d); padding:.2rem .4rem; border-bottom:1px solid rgba(201,162,39,.25); text-align:center;}
+.ar-rate-tbl td{padding:.2rem .4rem; text-align:center; color:var(--parch);}
+.ar-rate-tbl td:first-child{font-weight:700;}
+.ar-rate-tbl tr.r1 td:first-child{color:#7fb2ff;} .ar-rate-tbl tr.r2 td:first-child{color:#c98bff;} .ar-rate-tbl tr.r3 td:first-child{color:#ffb02e;}

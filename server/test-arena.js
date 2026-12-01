@@ -24,6 +24,13 @@ const { ARENA } = A;
   assert.deepStrictEqual(A.arenaAfterWin(3, [], rng).map(x => x.kind), ['buff', 'swap']);
   assert.deepStrictEqual(A.arenaMods(['hp', 'buff']), { hp: 30, buff: 1 });
   assert.strictEqual(ARENA.REWARDS.length, ARENA.MAX_WINS + 1);
+  { const all = Object.values(A.arenaPool()).flat();                                  // v181 모험 · 보스 카드 포함 · 직접 만든 카드 제외
+    assert.ok(all.some(c => c.scope === 'adventure') && all.some(c => c.scope === 'boss') && all.some(c => c.unlock), '모험 전용 · 보스 전용 · 학사모 포함');
+    assert.ok(!all.some(c => c.custom), '직접 만든 카드 제외');
+    const t = A.arenaRateTable(); assert.strictEqual(Math.round(t.reduce((s, x) => s + x.normal, 0)), 100); assert.strictEqual(t[0].guarantee, 0);
+    const cnt = {}; let r = 12345; const rng2 = n => { r = (r * 1103515245 + 12345) % 2147483648; return r % n; };
+    for (let i = 0; i < 20000; i++) { const o = A.arenaOffer(2, rng2), c = all.find(x => x.name === o[0]); cnt[c.rarity] = (cnt[c.rarity] || 0) + 1; }
+    assert.ok(Math.abs(cnt['전설'] / 20000 - ARENA.RATES['전설'] / 1000) < 0.015, '전설 확률 ' + cnt['전설'] / 20000); }
   console.log('✔ 투기장 규칙 (후보 · 보장 등급 · AI 덱 · AI 특성 수 · 내 특성 · 이긴 뒤 고르기)');
 }
 
