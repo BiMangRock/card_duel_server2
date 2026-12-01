@@ -53,10 +53,10 @@ const Arena = (() => {
       .forEach(g => {
         const c = cardByName(g.n) || { cost: '?', rarity: '일반' };
         const el = document.createElement(onPick ? 'button' : 'div'); if (onPick) el.type = 'button';
-        el.className = 'ar-row r' + RARITY_ORDER.indexOf(c.rarity);
+        el.className = 'ar-row r' + RARITY_ORDER.indexOf(c.rarity); el.dataset.card = g.n;   // v184 마우스를 올리면 카드 미리보기 (ui.js, 대전 화면과 같은 창)
         el.innerHTML = `<span class="ar-cost">${esc(c.cost)}</span><span class="ar-name">${esc(g.n)}</span>${g.k > 1 ? `<span class="ar-cnt">×${g.k}</span>` : ''}`;
         if (onPick) el.onclick = () => onPick(g.i);
-        else if (cardByName(g.n)) { el.title = '카드 보기'; el.onclick = () => showCardDetail(cardByName(g.n)); }
+        else if (cardByName(g.n)) el.onclick = () => showCardDetail(cardByName(g.n));   // 터치: 누르면 크게
         box.appendChild(el);
       });
     return box;
@@ -152,9 +152,7 @@ const Arena = (() => {
     const h = heroInfo(run.hero);
     box.appendChild(section('ar-head', pips(run)));
     const info = section('ar-next');
-    const n = run.nextAiCheats;
-    const ar = run.nextAiRates ? arenaRateTable(run.nextAiRates) : null;
-    info.innerHTML = `<span>${esc(h.icon)} 내 영웅 능력 <b>${esc(h.name)}</b></span><span>😈 다음 상대 특성 <b>${n ? n + '개' : '없음'}</b></span>${ar ? `<span>🃏 다음 상대 덱 <b>${ar.slice(1).map(x => `${x.rarity} ${x.normal}%`).join(' · ')}</b></span>` : ''}`;
+    info.innerHTML = `<span>${esc(h.icon)} 내 영웅 능력 <b>${esc(h.name)}</b></span>`;   // v184 상대 특성 · 상대 덱 · 보상 미리보기는 보여 주지 않는다
     box.appendChild(info);
     const b = buffsHTML(run); if (b) box.appendChild(b);
     const btns = section('ar-btns');

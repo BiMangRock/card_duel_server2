@@ -3740,10 +3740,11 @@ function keywordNotes(text){ const out=[]; for(const [k,d] of KEYWORD_HELP){ if(
   document.addEventListener('contextmenu', e=>{ if(e.target.closest && e.target.closest('.card, .hero-power')){ e.preventDefault(); e.stopPropagation(); } }, true);
   // v117 전투 기록: 카드 이름이 들어 있는 줄에 마우스를 올리면 그 카드를 띄운다 (기록 창은 오른쪽이라 왼쪽에)
   document.addEventListener('mouseover', e=>{
-    const li=e.target.closest && e.target.closest('#logList [data-card]');
+    if(!hover) return;
+    const li=e.target.closest && e.target.closest('#logList [data-card], .ar-row[data-card]');   // v184 투기장 덱 목록도
     if(!li){ if(cur && cur.dataset && cur.dataset.card) hide(); return; }
     if(cur===li) return; const c=cardByName(li.dataset.card); if(!c) return;
-    const tmp=cardEl(c); tmp.removeAttribute('title'); cur=li; place(li, tmp, tmp.textContent||'', true);
+    const tmp=cardEl(c); tmp.removeAttribute('title'); cur=li; place(li, tmp, tmp.textContent||'', !!li.closest('#logList'), c);
   });
   ['mousedown','wheel','dragstart'].forEach(t=>document.addEventListener(t, ()=>{ if(cur) hide(); }, true));
   setInterval(()=>{ if(cur && !document.body.contains(cur)) hide(); }, 250);     // 화면이 다시 그려져 카드가 사라지면 미리보기도 치운다
