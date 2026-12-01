@@ -28,6 +28,7 @@
 <link rel="stylesheet" href="/css/flavor.css">
 <link rel="stylesheet" href="/css/playfx.css">
 <link rel="stylesheet" href="/css/art175.css">
+<link rel="stylesheet" href="/css/arena.css">
 <script src="/js/flavor.js"></script>
 <script src="/js/orient.js"></script>
 <script src="/js/fullscreen.js"></script>
@@ -177,6 +178,8 @@
         <button type="button" class="mm-mode pvp" onclick="PvpClient.openScreen()"><span class="mm-art"><span class="mm-txt"><b>유저 대전</b></span></span></button>
         <button type="button" class="mm-mode adv" onclick="openAdventure()"><span class="mm-art"><span class="mm-txt"><b>모험 모드</b></span></span></button>
       </div>
+      <!-- v180 투기장: 그림 없이 띠 버튼 -->
+      <button type="button" class="mm-arena" onclick="Arena.open()"><span class="ma-ic" aria-hidden="true">⚔️</span><span class="ma-txt"><b>투기장</b><span class="ma-desc">카드 30장을 골라 상급 AI와 연전 · 12승에 도전</span></span><span class="ma-badge" id="arenaMenuBadge"></span></button>
       <div class="mm-dev">
         <button class="menu-btn dev" id="btnTest" style="display:none" onclick="openTestScreen()">테스트<span class="desc">개발자 전용 · 중급2 AI와 연습 · 내 영웅 체력·시작 마나·덱 장수를 직접 설정 (보상·골드 없음)</span></button>
         <button class="menu-btn dev" id="btnGoldTool" style="display:none" onclick="openGoldTool()">내 골드 설정<span class="desc">개발자 전용 · 시연용으로 골드를 채워요</span></button>
@@ -343,6 +346,7 @@
     <button class="menu-btn" onclick="showScreen('difficulty')">AI 대전</button>
     <button class="menu-btn" onclick="PvpClient.openScreen()"><img class="mi" src="/images/pvp/pvp_button.webp" alt="">유저 대전</button>
     <button class="menu-btn" onclick="openAdventure()">모험 모드</button>
+    <button class="menu-btn" onclick="Arena.open()">투기장</button>
     <button class="menu-btn back" onclick="showScreen('main')">뒤로</button>
   </div>
   <div class="screen" id="screen-pvp">
@@ -395,6 +399,12 @@
     <div class="fr-section" id="frOutgoingSec" hidden><h4>보낸 요청</h4><div class="fr-list" id="frOutgoing"></div></div>
     <p class="notice">친구 대전은 기록에 남지 않아요</p>
     <button class="menu-btn back" onclick="Friends.close()">뒤로</button>
+  </div>
+  <div class="screen" id="screen-arena">   <!-- v180 투기장 (arenaui.js 가 그린다) -->
+    <h3>⚔️ 투기장</h3>
+    <div id="arenaBody" class="ar-body"></div>
+    <p class="note" id="arenaMsg" aria-live="polite"></p>
+    <button class="menu-btn back" onclick="showScreen('main')">뒤로</button>
   </div>
   <div class="screen" id="screen-difficulty">
     <h3>난이도 선택</h3>
@@ -456,6 +466,7 @@
 <script src="/js/shop.js"></script>
 <script src="/js/pvp.js"></script>
 <script src="/js/progress.js"></script>
+<script src="/js/arena.js"></script>
 <script src="/js/deckcode.js"></script>
 <script src="/js/rank.js"></script>
 <script src="/js/serverstore.js"></script>
@@ -472,6 +483,7 @@
 <script src="/js/cardmaker.js"></script>
 <script src="/js/menutour.js"></script>
 <script src="/js/pvpclient.js"></script>
+<script src="/js/arenaui.js"></script>
 <script src="/js/friends.js"></script>
 <script src="/js/replay.js"></script>
 <script src="/js/suneung.js"></script>

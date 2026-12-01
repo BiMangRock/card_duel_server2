@@ -37,9 +37,11 @@ app.use('/api', admin.requestMeter);                     // v179 요청 수 · �
 app.use(auth.proxyCheck);                                // v179 프록시 헤더가 오는데 TRUST_PROXY 가 꺼져 있으면 한 번 경고
 app.get('/api/health', (req, res) => res.json({ ok: true }));
 app.use('/api', pvp.publicRouter);                       // v128 공개 순위 (로그인 없이) — 다른 API 보다 먼저
+app.use('/api', require('./arena').publicRouter);        // v180 투기장 공개 순위 (로그인 없이)
 app.use('/api', admin.createAdminRouter({ core: pvp.core }));   // v179 /api/admin/* (자기 권한 검사 · STATS_TOKEN 도 받으려고 로그인 필수 라우터보다 먼저)
 app.use('/api', auth.router);
 app.use('/api', require('./aimatch').router);           // v179 AI 대전 · 배팅 · 모험 판 번호 (골드는 서버가 계산) — saves 보다 먼저 (/ai 만 받는다)
+app.use('/api', require('./arena').router);             // v180 투기장 (드래프트 · 연전 · 보상)
 app.use('/api', saves.router);
 app.use('/api', require('./bosses').router);           // v116: 보스 목록 (읽기: 로그인 / 쓰기: 개발자)
 app.use('/api', shop.router);

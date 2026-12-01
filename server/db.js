@@ -227,7 +227,7 @@ db.exec(`
 CREATE TABLE IF NOT EXISTS ai_matches (
   id          TEXT    PRIMARY KEY,                      -- 무작위 판 번호
   user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  kind        TEXT    NOT NULL,                         -- easy | normal | bet | adventure
+  kind        TEXT    NOT NULL,                         -- easy | normal | bet | adventure | arena (v180)
   difficulty  TEXT    NOT NULL,                         -- easy | normal | normal2 | hard | adventure
   boss_id     TEXT,                                     -- 모험 보스 id
   bet         INTEGER NOT NULL DEFAULT 0,               -- 건 금액 (시작할 때 이미 뺌)
@@ -276,6 +276,48 @@ CREATE TABLE IF NOT EXISTS rate_hits (
   ts          INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_rate_hits ON rate_hits(bucket, key, ts);
+`);
+
+// v180 투기장: 진행 중인 런 (계정마다 하나) · 끝난 런 기록 (순위 · 12승 덱) · 하루 무료 입장
+//  판 자체는 ai_matches 에 kind='arena' 로 남는다 (판 번호 · 최소 시간 · 퀘스트 · 도감은 AI 대전과 같은 길)
+db.exec(`
+CREATE TABLE IF NOT EXISTS arena_runs (
+  user_id      INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  id           TEXT    NOT NULL,                         -- 런 번호
+  entry_gold   INTEGER NOT NULL DEFAULT 0,               -- 낸 입장료 (무료 입장이면 0)
+  hero_opts    TEXT    NOT NULL,                         -- 영웅 능력 후보 id 3개
+  hero         TEXT,                                     -- 고른 영웅 능력
+  deck_json    TEXT    NOT NULL DEFAULT '[]',            -- 고른 카드 이름 (최대 30)
+  offer_json   TEXT,                                     -- 지금 보여 주는 카드 3장
+  wins         INTEGER NOT NULL DEFAULT 0,
+  losses       INTEGER NOT NULL DEFAULT 0,
+  buffs_json   TEXT    NOT NULL DEFAULT '[]',            -- 내 특성 id
+  pending_json TEXT    NOT NULL DEFAULT '[]',            -- 이긴 뒤 고를 것들 [{kind:'buff',options}|{kind:'swap',cards}]
+  ticket       TEXT,                                     -- 진행 중인 판 번호 (ai_matches.id)
+  match_json   TEXT,                                     -- 그 판의 설정 (내 덱 · AI 덱 · 특성 · 영웅 능력)
+  started_at   INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS arena_history (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  run_id       TEXT    NOT NULL,
+  wins         INTEGER NOT NULL,
+  losses       INTEGER NOT NULL,
+  retired      INTEGER NOT NULL DEFAULT 0,               -- 중간에 그만둠
+  hero         TEXT,
+  deck_json    TEXT    NOT NULL,
+  buffs_json   TEXT    NOT NULL DEFAULT '[]',
+  reward_json  TEXT    NOT NULL,                         -- {gold, dust, packs:[[카드…]…]}
+  started_at   INTEGER NOT NULL,
+  finished_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_arena_history_user ON arena_history(user_id, finished_at);
+CREATE INDEX IF NOT EXISTS idx_arena_history_at ON arena_history(finished_at, wins);
+CREATE TABLE IF NOT EXISTS arena_free (
+  user_id      INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  day          TEXT    NOT NULL,                         -- 마지막으로 무료 입장한 날 (economy.js dayKey)
+  used         INTEGER NOT NULL DEFAULT 0                -- 그날 쓴 무료 입장 수
+);
 `);
 
 // v179 봇 계정 표시 (예전에는 아이디·닉네임 정규식). 칸을 처음 만들 때 예전 규칙에 맞는 계정을 한 번 옮겨 둔다

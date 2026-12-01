@@ -158,6 +158,21 @@
     if (!r.ok) { if (r.status !== 409) banner('⚠ 판 결과가 저장되지 않았어요: ' + ((r.data && r.data.error) || r.status), false); return { ok: false, error: r.data && r.data.error }; }
     return { ok: true, summary: r.data.summary };
   };
+  // v180 투기장: GET /api/arena · POST /api/arena/<동작>. 반환 {ok, ...서버 응답} | {ok:false, error}
+  //  판 끝(finish)은 ticketCall 로 (이긴 판이 너무 빨리 끝났으면 기다렸다가 다시 보낸다)
+  S.arena = async (action, body) => {
+    let r;
+    try {
+      if (!action) r = await call('GET', '/api/arena');
+      else if (action === 'finish') r = await ticketCall('/api/arena/finish', body);
+      else r = await call('POST', '/api/arena/' + action, body || {});
+    } catch (e) { return { ok: false, error: '서버에 연결할 수 없어요.' }; }
+    const d = r.data || {};
+    if (d.wallet) S.adoptWallet(d.wallet);
+    if (d.collection) S.collection = d.collection;                                          // 런이 끝나 팩 카드가 들어왔다
+    if (d.ended && S.loadProgress) S.loadProgress();                                        // 가루 · 퀘스트 새로
+    return r.ok ? { ok: true, ...d } : { ok: false, status: r.status, ...d, error: d.error || '투기장 요청에 실패했어요.' };
+  };
   // 보스 목록 (v116): 읽기는 메모리, 쓰기는 개발자만 서버로 (서버가 한 번 더 권한·덱을 검사한다)
   S.onBossMsg = null;
   const bossMsg = t => { if (S.onBossMsg) S.onBossMsg(t); };

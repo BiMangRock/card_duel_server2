@@ -879,7 +879,7 @@ function finishGame(){
   if(!game || game.settled) return;
   game.settled=true;
   const winner=Host.state.winner;
-  if(winner===MY && !game.devTest && (game.mode==='adventure' || game.mode==='bet')){   // v163 이겨낸 특성 (도감)
+  if(winner===MY && !game.devTest && (game.mode==='adventure' || game.mode==='bet' || game.mode==='arena')){   // v163 이겨낸 특성 (도감) · v180 투기장
     game.beatenIds=oppTraits().filter(t=>!t.unique && !t.gained).map(t=>t.id); game.beatenNew=game.beatenIds.filter(id=>!codexHas(id)); }
   if(game.mode!=='test' && !game.devTest){ const g=game, md=game.mode, bt=(game.beatenIds||[]).slice();   // v132 퀘스트 기록 · v179 서버 정산(판 번호)이 끝난 뒤에 그 판 번호로 보낸다
     setTimeout(async()=>{ try{ await g.settleP; }catch(_){} if(g.ticket) QStats.finish(winner===MY, md, bt, 'ai:'+g.ticket); else QStats.cur=null; }, 0); }
@@ -913,6 +913,7 @@ function finishGame(){
     }
     return;
   }
+  if(game.mode==='arena'){ Arena.finishGame(game, winner===MY?'me':winner===null?'draw':'opp'); return; }   // v180 투기장: 서버가 승패를 기록 (보상은 런이 끝날 때)
   if(game.mode==='test'){ logLine(winner===null?'테스트 종료: 무승부':winner===MY?'테스트 종료: 승리':'테스트 종료: 패배'); return; }   // v54
   const r=Economy.settle(Economy.get(), {difficulty:game.key, mode:game.mode, bet:game.bet, payoutPct:game.tier, pool:game.pool, winner});
   Economy.set(r.save);                                 // 바로 보여 주기용. v179 실제 정산은 서버 (/api/ai/finish) → 받은 결과로 바꿔 그린다
@@ -930,6 +931,7 @@ function finishGame(){
 function rewardHTML(){
   if(game && game.mode==='pvp') return game.pvpHTML||'';
   if(game && game.mode==='adventure') return (game.advReward||'').replace('{{GOLD}}', fmt(Economy.get().gold))+beatenHTML();   // v163 이겨낸 특성
+  if(game && game.mode==='arena') return Arena.rewardHTML(game)+beatenHTML();   // v180
   const m=game && game.result; if(!m) return '';
   const sign=n=>n>0?`<span class="plus">+${fmt(n)}골드</span>`:n<0?`<span class="minus">${fmt(n)}골드</span>`:'<span>±0골드</span>';
   let top, sub='';
@@ -2507,10 +2509,15 @@ function modeGuidePages(){
        x:'<p>보스를 차례로 이긴다. 앞 단계를 깨야 다음이 열린다.</p>'},
       {t:'🎒 보상과 모험 덱', s:gboxes([['🎁','카드 묶음<br>골라 받기'],['🎒','모험 덱<br>편집']]),
        x:'<p>모험 전용 카드는 모험 덱에만 넣을 수 있다.</p>'}],
+    arena:(typeof ARENA==='undefined')?[]:[   // v180
+      {t:'⚔️ 투기장', s:gsteps([['🎟','입장<br>'+ARENA.ENTRY+'골드'],['🃏','3장 중 1장<br>× 30번'],['🤖','상급 AI와<br>연전'],['🏆',ARENA.MAX_LOSSES+'패 또는<br>'+ARENA.MAX_WINS+'승']]),
+       x:`<p>하루 ${ARENA.FREE_PER_DAY}번은 무료로 들어간다. 같은 카드를 몇 장이든 넣을 수 있고, 내 컬렉션과 상관없다.</p>`},
+      {t:'🔁 이길 때마다', s:gboxes([['🔁','카드 3장 중<br>1장으로 교체'],['✨',ARENA.BUFF_EVERY+'승마다<br>내 특성'],['😈','이길 때마다<br>AI 특성 +1 · 덱 강화']]),
+       x:`<p>끝나면 승수만큼 골드·가루·카드 팩을 받는다. ${ARENA.MAX_WINS}승이면 ${arenaRewardText(arenaReward(ARENA.MAX_WINS))}.</p>`}],
   };
 }
 function guideMode(){
-  const g=modeGuidePages(), pages=[...g.ai, ...g.bet, ...g.pvp, ...g.adv];
+  const g=modeGuidePages(), pages=[...g.ai, ...g.bet, ...g.pvp, ...g.adv, ...(g.arena||[])];
   return gPager('mode', pages);
 }
 // 처음 들어가는 화면에서 한 번만 (기기마다 기억). 가이드 → 🎮 모드 탭에서 언제든 다시 볼 수 있다
@@ -2555,7 +2562,7 @@ function renderPowerScreen(){                     // v131 메뉴 → 영웅 능�
 }
 function updatePowerMenuDesc(){ const el=$('powerMenuDesc'); if(!el) return; const v=HeroPowerPref.get(), h=HERO_POWERS[v];
   el.textContent = h ? `영웅 능력: ${h.name}` : '영웅 능력: 판마다 무작위'; }   // v167 짧게
-const PRELOAD_SCREENS=new Set(['mode','difficulty','playmode','bet','adventure','pvp','friends','test']);   // v138 대전을 고르는 화면에 오면 뒤에서 미리 받기 시작
+const PRELOAD_SCREENS=new Set(['mode','difficulty','playmode','bet','adventure','pvp','friends','test','arena']);   // v138 대전을 고르는 화면에 오면 뒤에서 미리 받기 시작
 function showScreen(name){
   if(typeof ModeIntro!=='undefined') ModeIntro.onScreen(name);   // v139 처음 들어가는 모드면 안내를 한 번 띄운다
   if(PRELOAD_SCREENS.has(name) && typeof Preload!=='undefined') Preload.warmup();
@@ -2724,6 +2731,7 @@ function goToMenu(){
   document.body.classList.remove('boss-portrait'); { const sp=$('aiAvatar')&&$('aiAvatar').firstElementChild; if(sp) sp.style.backgroundImage=''; }
   if(game && game.replay){ Replay.exit(); $('menu').classList.remove('hidden'); return; }   // v137 리플레이를 닫으면 지난 판 목록으로
   if(game && game.mode==='pvp'){ PvpClient.afterMatch(); $('menu').classList.remove('hidden'); return; }   // 유저 대전이 끝나면 대전 화면으로
+  if(game && game.mode==='arena'){ Arena.afterMatch(); Arena.open(); $('menu').classList.remove('hidden'); return; }   // v180 투기장 판이 끝나면 투기장 화면으로 (이긴 뒤 고르기 · 보상)
   if(game && game.mode==='adventure'){ if(game.devTest && !game.devFromAdv) openBossForm(game.bossIdx); else if(game.boss.chapter){ advView=game.boss.chapter; openAdventure(); } else openAdventure(bossRank(game.boss)); }
   else if(game && game.mode==='test') openTestScreen(); else showScreen('main');   // v54: 테스트 판이 끝나면 테스트 설정 화면으로
   $('menu').classList.remove('hidden');
@@ -3541,7 +3549,7 @@ function showSummary(){
     box.appendChild(nw);
   }
   stage.appendChild(box);
-  { const ex=pk.r.packs.flatMap(x=>x.cards).filter(c=>c.extra).length; $('pkInfo').textContent=`${fmt(pk.r.spent)}골드 사용`+(ex?`, 남는 카드 ${ex}장`:''); }
+  { const ex=pk.r.packs.flatMap(x=>x.cards).filter(c=>c.extra).length; $('pkInfo').textContent=(pk.r.sumInfo!=null?pk.r.sumInfo:`${fmt(pk.r.spent)}골드 사용`)+(ex?`${pk.r.sumInfo?', ':pk.r.sumInfo===''?'':', '}남는 카드 ${ex}장`:''); }   // v180 보상 팩은 sumInfo
   $('pkNext').textContent='확인';
 }
 function closePacks(){
@@ -3979,7 +3987,7 @@ function oppTraits(g){
     if(g===game && Host.state && Host.state.seats[OPP] && Host.state.seats[OPP].phaseGains)                    // v166 페이즈에서 얻은 치트 (이번 판에만 · 도감에는 안 오름)
       for(const x of Host.state.seats[OPP].phaseGains) if(x.kind==='cheat' && !out.some(o=>o.id===x.id)) out.push({id:x.id, name:x.name, desc:x.text, global:!!x.global, gained:true});
     return out; }
-  if(g.mode==='bet') return (g.cheats||[]).map(c=>({id:c.id, name:c.name, desc:c.desc, global:!!(cheatById(c.id)||{}).global}));
+  if(g.mode==='bet' || g.mode==='arena') return (g.cheats||[]).map(c=>({id:c.id, name:c.name, desc:c.desc, global:!!(cheatById(c.id)||{}).global}));   // v180 투기장 AI 특성
   return [];
 }
 function traitImg(id, cls){ const im=document.createElement('img'); im.className=cls||''; im.alt=''; im.decoding='async'; im.src=cheatArt(id); im.onerror=()=>{ im.style.visibility='hidden'; }; return im; }
