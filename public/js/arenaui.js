@@ -113,7 +113,7 @@ const Arena = (() => {
         <li>🃏 같은 카드도 몇 장이든 넣을 수 있어요. 내 컬렉션과는 상관없어요.</li>
         <li>🔁 이길 때마다 카드 3장 중 1장을 덱의 카드 하나와 바꿀 수 있어요.</li>
         <li>✨ ${ARENA.BUFF_EVERY}승 · ${ARENA.BUFF_EVERY * 2}승 · ${ARENA.BUFF_EVERY * 3}승을 하면 내 특성을 하나 골라요.</li>
-        <li>😈 대신 ${ARENA.AI_CHEAT_EVERY}승마다 AI도 특성을 하나씩 더 받아요.</li>
+        <li>😈 대신 이길 때마다 상대 AI 특성이 하나씩 늘고, 상대 덱에 희귀 · 특급 · 전설 카드가 더 많이 나와요.</li>
         <li>⚠️ 판 도중에 새로고침하거나 나가면 그 판은 패배예요.</li>
       </ul>`));
     const tbl = section('ar-reward-table');
@@ -169,7 +169,8 @@ const Arena = (() => {
     box.appendChild(section('ar-head', pips(run)));
     const info = section('ar-next');
     const n = run.nextAiCheats;
-    info.innerHTML = `<span>${esc(h.icon)} 내 영웅 능력 <b>${esc(h.name)}</b></span><span>😈 다음 상대 특성 <b>${n ? n + '개' : '없음'}</b></span><span>🎁 지금 그만두면 <b>${esc(arenaRewardText(run.nextReward))}</b></span>`;
+    const ar = run.nextAiRates ? arenaRateTable(run.nextAiRates) : null;
+    info.innerHTML = `<span>${esc(h.icon)} 내 영웅 능력 <b>${esc(h.name)}</b></span><span>😈 다음 상대 특성 <b>${n ? n + '개' : '없음'}</b></span>${ar ? `<span>🃏 다음 상대 덱 <b>${ar.slice(1).map(x => `${x.rarity} ${x.normal}%`).join(' · ')}</b></span>` : ''}<span>🎁 지금 그만두면 <b>${esc(arenaRewardText(run.nextReward))}</b></span>`;
     box.appendChild(info);
     const b = buffsHTML(run); if (b) box.appendChild(b);
     const btns = section('ar-btns');
@@ -259,8 +260,8 @@ const Arena = (() => {
       const m = document.createElement('div'); m.className = 'brief-modal'; m.setAttribute('role', 'dialog'); m.setAttribute('aria-modal', 'true');
       m.innerHTML = `<div class="roll-box"><h3></h3><p class="roll-sub"></p><div class="roll-cards"></div><div class="brief-btns"><button type="button" class="btn-go">대전 시작</button></div></div>`;
       m.querySelector('h3').textContent = `상대 특성 ${list.length}개`;
-      m.querySelector('.roll-sub').textContent = `${wins}승 · ${ARENA.AI_CHEAT_EVERY}승마다 상대가 강해져요`;
-      const box = m.querySelector('.roll-cards'); box.style.justifyContent = 'center';
+      m.querySelector('.roll-sub').textContent = `${wins}승 · 이길 때마다 상대 특성이 하나씩 늘어요`;
+      const box = m.querySelector('.roll-cards'); box.style.justifyContent = 'center'; if (list.length > 6) box.classList.add('many');
       list.forEach(c => box.appendChild(traitCard({ id: c.id, name: c.name, desc: c.desc, global: !!(cheatById(c.id) || {}).global }, { isNew: !codexHas(c.id), cls: 'pop' })));
       m.querySelector('.btn-go').onclick = () => { m.remove(); resolve(); };
       document.body.appendChild(m); m.querySelector('.btn-go').focus();

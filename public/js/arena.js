@@ -24,7 +24,10 @@ const ARENA = {
   GUARANTEE_MIN: '희귀',
   SWAP_MIN: '희귀',                 // 이긴 뒤 보여 주는 교체 카드의 최소 등급
   BUFF_EVERY: 3,                    // 이 승수마다 내 특성 1개 (3 · 6 · 9승)
-  AI_CHEAT_EVERY: 3,                // 내 승수가 이만큼 오를 때마다 AI 특성 +1 (0~2승 0개 · 3~5승 1개 · 6~8승 2개 · 9~11승 3개)
+  AI_CHEATS_PER_WIN: 1,             // v182 내 승수 1마다 AI 특성 +1 (0승 0개 · 1승 1개 · … · 11승 11개)
+  // v182 AI 덱 등급 확률: 기본 RATES 에서 내 승수 1마다 이만큼 옮긴다 (합은 그대로 1000)
+  //  0승 45/30/15/10% → 6승 24/33/24/19% → 11승 6.5/35.5/31.5/26.5%
+  AI_RATE_STEP: { '일반': -35, '희귀': 5, '특급': 15, '전설': 15 },
   // 끝났을 때 승수별 보상. packs = 그 자리에서 열어 주는 카드 팩 (상점 팩과 같은 규칙 · 천장 포함)
   REWARDS: [
     { gold: 0,    dust: 20, packs: 1 },   // 0승
@@ -69,11 +72,17 @@ function arenaPool() {
   arenaPoolCache = { src: ArenaDeps.CARD_POOL, n: ArenaDeps.CARD_POOL.length, by };
   return by;
 }
-function arenaRarity(rng, min) {
-  const list = ARENA_RARITIES.slice(min ? ARENA_RARITIES.indexOf(min) : 0).filter(r => arenaPool()[r].length);
-  const total = list.reduce((s, r) => s + ARENA.RATES[r], 0);
+// AI 덱 등급 확률 (내 승수에 따라). 반환 {일반, 희귀, 특급, 전설} 1000분율
+function arenaAiRates(wins) {
+  const w = Math.max(0, Math.min(ARENA.MAX_WINS, wins | 0)), out = {};
+  for (const r of ARENA_RARITIES) out[r] = Math.max(0, ARENA.RATES[r] + (ARENA.AI_RATE_STEP[r] || 0) * w);
+  return out;
+}
+function arenaRarity(rng, min, rates = ARENA.RATES) {
+  const list = ARENA_RARITIES.slice(min ? ARENA_RARITIES.indexOf(min) : 0).filter(r => arenaPool()[r].length && rates[r] > 0);
+  const total = list.reduce((s, r) => s + rates[r], 0);
   let x = rng(total);
-  for (const r of list) { if (x < ARENA.RATES[r]) return r; x -= ARENA.RATES[r]; }
+  for (const r of list) { if (x < rates[r]) return r; x -= rates[r]; }
   return list[list.length - 1];
 }
 // 한 등급에서 서로 다른 카드 OPTIONS 장 (카드 이름 배열)
@@ -82,9 +91,9 @@ function arenaCardsOf(rarity, rng, n = ARENA.OPTIONS) {
   return arenaShuffle(pool, rng).slice(0, n).map(c => c.name);
 }
 // pickNo 번째(1부터) 고르기의 후보 3장. 3장 모두 같은 등급
-function arenaOffer(pickNo, rng) {
+function arenaOffer(pickNo, rng, rates) {
   const min = ARENA.GUARANTEE_PICKS.includes(pickNo) ? ARENA.GUARANTEE_MIN : null;
-  return arenaCardsOf(arenaRarity(rng, min), rng);
+  return arenaCardsOf(arenaRarity(rng, min, rates), rng);
 }
 // 이긴 뒤 바꿀 수 있는 카드 3장 (희귀 이상)
 const arenaSwapOffer = rng => arenaCardsOf(arenaRarity(rng, ARENA.SWAP_MIN), rng);
@@ -108,12 +117,13 @@ function arenaAutoPick(options, deck) {
   });
   return best;
 }
-function arenaAiDeck(rng) {
-  const deck = [];
-  for (let p = 1; p <= ARENA.DECK_SIZE; p++) { const o = arenaOffer(p, rng); deck.push(o[arenaAutoPick(o, deck)]); }
+// AI 덱: 매 판 새로 드래프트 (후보는 무작위, 3장 중 고르는 건 마나 곡선 기준). wins = 내 승수 → 등급 확률이 오른다
+function arenaAiDeck(rng, wins = 0) {
+  const deck = [], rates = arenaAiRates(wins);
+  for (let p = 1; p <= ARENA.DECK_SIZE; p++) { const o = arenaOffer(p, rng, rates); deck.push(o[arenaAutoPick(o, deck)]); }
   return deck;
 }
-const arenaAiCheatCount = wins => Math.floor(Math.max(0, wins) / ARENA.AI_CHEAT_EVERY);
+const arenaAiCheatCount = wins => Math.max(0, wins | 0) * ARENA.AI_CHEATS_PER_WIN;
 
 // ---- 내 특성 (배팅 치트를 내 편으로) ----
 //  보스 전용 · 양쪽 규칙(global)은 빼고, 이미 가진 것 · 같은 group 은 안 나온다
@@ -144,10 +154,10 @@ function arenaAfterWin(wins, buffs, rng) {
   return out;
 }
 // 등급 확률표 (%) — 보통 차례 · 보장 차례. 화면에 공개
-function arenaRateTable() {
-  const tot = ARENA_RARITIES.reduce((s, r) => s + ARENA.RATES[r], 0), g = ARENA_RARITIES.slice(ARENA_RARITIES.indexOf(ARENA.GUARANTEE_MIN));
-  const gt = g.reduce((s, r) => s + ARENA.RATES[r], 0), pct = (a, b) => Math.round(a / b * 1000) / 10;
-  return ARENA_RARITIES.map(r => ({ rarity: r, normal: pct(ARENA.RATES[r], tot), guarantee: g.includes(r) ? pct(ARENA.RATES[r], gt) : 0, cards: arenaPool()[r].length }));
+function arenaRateTable(rates = ARENA.RATES) {
+  const tot = ARENA_RARITIES.reduce((s, r) => s + rates[r], 0), g = ARENA_RARITIES.slice(ARENA_RARITIES.indexOf(ARENA.GUARANTEE_MIN));
+  const gt = g.reduce((s, r) => s + rates[r], 0), pct = (a, b) => Math.round(a / b * 1000) / 10;
+  return ARENA_RARITIES.map(r => ({ rarity: r, normal: pct(rates[r], tot), guarantee: g.includes(r) ? pct(rates[r], gt) : 0, cards: arenaPool()[r].length }));
 }
 const arenaReward = wins => ARENA.REWARDS[Math.max(0, Math.min(ARENA.REWARDS.length - 1, wins | 0))];
 const arenaRewardText = r => [r.gold ? `${r.gold}골드` : '', r.dust ? `가루 ${r.dust}` : '', r.packs ? `카드 팩 ${r.packs}개` : ''].filter(Boolean).join(' · ');
@@ -160,6 +170,6 @@ function arenaCurve(deck) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { ARENA, ARENA_RARITIES, arenaPool, arenaCardOk, arenaRateTable, arenaOffer, arenaSwapOffer, arenaHeroOptions, arenaAutoPick, arenaAiDeck, arenaAiCheatCount,
+  module.exports = { ARENA, ARENA_RARITIES, arenaPool, arenaCardOk, arenaRateTable, arenaAiRates, arenaOffer, arenaSwapOffer, arenaHeroOptions, arenaAutoPick, arenaAiDeck, arenaAiCheatCount,
     arenaBuffPool, arenaBuffOptions, arenaMods, arenaCheatInfo, arenaAfterWin, arenaReward, arenaRewardText, arenaCurve };
 }

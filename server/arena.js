@@ -101,7 +101,7 @@ function runOut(r) {
   const phase = phaseOf(r);
   return { id: r.id, phase, heroOptions: r.heroOpts, hero: r.hero, deck: r.deck, pickNo: r.deck.length + 1, offer: phase === 'draft' ? r.offer : null,
     wins: r.wins, losses: r.losses, buffs: r.buffs, pending: r.pending[0] || null, pendingLeft: r.pending.length, entryGold: r.entryGold,
-    nextAiCheats: A.arenaAiCheatCount(r.wins), nextReward: A.arenaReward(r.wins), ticket: phase === 'match' ? r.ticket : null };
+    nextAiCheats: A.arenaAiCheatCount(r.wins), nextAiRates: A.arenaAiRates(r.wins), nextReward: A.arenaReward(r.wins), ticket: phase === 'match' ? r.ticket : null };
 }
 const stateOut = (uid, r) => ({ ok: true, free: freeLeft(uid), stats: statsOf(uid), run: runOut(r), wallet: walletOut(ensureWallet(uid)) });
 
@@ -172,7 +172,7 @@ router.post('/arena/start', (req, res) => {
     const r = s.run, id = crypto.randomBytes(12).toString('hex'), n = A.arenaAiCheatCount(r.wins);
     const roll = n > 0 ? rollCheats(n * 100, secureRng, HARD_CHEAT_TIERS) : { mods: {}, list: [] };
     const match = { me: { deck: r.deck.slice(), hero: r.hero, buffs: r.buffs.slice(), mods: A.arenaMods(r.buffs) },
-      ai: { deck: A.arenaAiDeck(rng), hero: HERO_POWER_IDS[rng(HERO_POWER_IDS.length)], cheats: roll.list.map(c => c.id), mods: roll.mods } };
+      ai: { deck: A.arenaAiDeck(rng, r.wins), hero: HERO_POWER_IDS[rng(HERO_POWER_IDS.length)], cheats: roll.list.map(c => c.id), mods: roll.mods } };
     db.prepare("INSERT INTO ai_matches(id,user_id,kind,difficulty,cheats_json,started_at) VALUES (?,?,'arena','hard',?,?)").run(id, uid, JSON.stringify(match.ai.cheats), Date.now());
     r.ticket = id; r.match = match; saveRun(uid, r);
     db.exec('COMMIT');

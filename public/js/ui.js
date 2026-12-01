@@ -2512,7 +2512,7 @@ function modeGuidePages(){
     arena:(typeof ARENA==='undefined')?[]:[   // v180
       {t:'⚔️ 투기장', s:gsteps([['🎟','입장<br>'+ARENA.ENTRY+'골드'],['🃏','3장 중 1장<br>× 30번'],['🤖','상급 AI와<br>연전'],['🏆',ARENA.MAX_LOSSES+'패 또는<br>'+ARENA.MAX_WINS+'승']]),
        x:`<p>하루 ${ARENA.FREE_PER_DAY}번은 무료로 들어간다. 같은 카드를 몇 장이든 넣을 수 있고, 내 컬렉션과 상관없다.</p>`},
-      {t:'🔁 이길 때마다', s:gboxes([['🔁','카드 3장 중<br>1장으로 교체'],['✨',ARENA.BUFF_EVERY+'승마다<br>내 특성'],['😈',ARENA.AI_CHEAT_EVERY+'승마다<br>AI 특성 +1']]),
+      {t:'🔁 이길 때마다', s:gboxes([['🔁','카드 3장 중<br>1장으로 교체'],['✨',ARENA.BUFF_EVERY+'승마다<br>내 특성'],['😈','이길 때마다<br>AI 특성 +1 · 덱 강화']]),
        x:`<p>끝나면 승수만큼 골드·가루·카드 팩을 받는다. ${ARENA.MAX_WINS}승이면 ${arenaRewardText(arenaReward(ARENA.MAX_WINS))}.</p>`}],
   };
 }

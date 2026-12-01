@@ -18,7 +18,12 @@ const { ARENA } = A;
     if (ARENA.GUARANTEE_PICKS.includes(p)) assert.ok(cards[0].rarity !== '일반', `${p}번째는 희귀 이상`);
   }
   const d = A.arenaAiDeck(rng); assert.strictEqual(d.length, 30);
-  assert.deepStrictEqual([0, 1, 2, 3, 5, 6, 8, 9, 11].map(A.arenaAiCheatCount), [0, 0, 0, 1, 1, 2, 2, 3, 3]);
+  assert.deepStrictEqual([0, 1, 2, 3, 6, 11].map(A.arenaAiCheatCount), [0, 1, 2, 3, 6, 11], '이길 때마다 AI 특성 +1');
+  for (let w = 0; w <= 11; w++) { const r = A.arenaAiRates(w); assert.strictEqual(Object.values(r).reduce((a, b) => a + b, 0), 1000, '합 1000'); }
+  assert.ok(A.arenaAiRates(11)['전설'] > A.arenaAiRates(6)['전설'] && A.arenaAiRates(6)['전설'] > A.arenaAiRates(0)['전설'], '승수가 오를수록 전설 비율 ↑');
+  assert.ok(A.arenaAiRates(11)['일반'] < A.arenaAiRates(0)['일반'], '일반 비율 ↓');
+  { const legends = w => { let n = 0; for (let k = 0; k < 40; k++) n += A.arenaAiDeck(rng, w).filter(x => Object.values(A.arenaPool()).flat().find(c => c.name === x).rarity === '전설').length; return n / 40; };
+    const l0 = legends(0), l11 = legends(11); assert.ok(l11 > l0 * 1.6, `11승 AI 덱 전설 ${l11} > 0승 ${l0}`); }
   const b = A.arenaBuffOptions(['startMana'], rng); assert.strictEqual(b.length, 3); assert.ok(!b.includes('manaBonus') && !b.includes('startMana'), '같은 group · 가진 특성은 안 나옴');
   assert.deepStrictEqual(A.arenaAfterWin(1, [], rng).map(x => x.kind), ['swap']);
   assert.deepStrictEqual(A.arenaAfterWin(3, [], rng).map(x => x.kind), ['buff', 'swap']);
@@ -118,7 +123,7 @@ async function play(C, winner) {
     r = await C('POST', '/api/arena/choose', { index: 1 }); assert.strictEqual(r.status, 200); assert.deepStrictEqual(r.data.run.buffs, [buff]); assert.strictEqual(r.data.run.pending.kind, 'swap');
     r = await C('POST', '/api/arena/choose', { index: -1 }); assert.strictEqual(r.data.run.phase, 'ready');
     r = await C('POST', '/api/arena/start', {}); assert.strictEqual(r.status, 200);
-    assert.strictEqual(r.data.ai.cheats.length, 1, '3승: AI 특성 1개'); assert.ok(buff in r.data.me.mods, '내 특성이 내 mods 로');
+    assert.strictEqual(r.data.ai.cheats.length, 3, '3승: AI 특성 3개'); assert.strictEqual(r.data.run.nextAiRates['전설'], 100 + 15 * 3); assert.ok(buff in r.data.me.mods, '내 특성이 내 mods 로');
     const t4 = r.data.id;
     assert.deepStrictEqual(JSON.parse(rows(`SELECT cheats_json FROM ai_matches WHERE id='${t4}'`)[0].cheats_json), r.data.ai.cheats, '판 번호에 AI 특성 기록 (도감 검사용)');
     console.log('✔ 3승 특성 · 교체 건너뛰기 · AI 특성 수 · 내 mods');
