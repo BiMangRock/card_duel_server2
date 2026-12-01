@@ -1,19 +1,13 @@
 /* arena.css (v180) — 투기장 화면 · 메인 메뉴 띠 버튼. 그림 파일 없이 CSS 만 */
 
-/* ---------- 메인 메뉴: 모드 카드 아래 띠 버튼 ---------- */
-#screen-main .mm-arena{flex:0 0 auto; display:flex; align-items:center; gap:1rem; width:100%; padding:.85rem 1.3rem; cursor:pointer; text-align:left;
-  border-radius:16px; border:2px solid rgba(201,162,39,.55); color:var(--parch); font-family:var(--font-u);
-  background:linear-gradient(100deg, rgba(120,30,24,.55), rgba(28,25,48,.92) 45%, rgba(28,25,48,.92) 70%, rgba(201,162,39,.18)),
-             repeating-linear-gradient(135deg, rgba(255,255,255,.025) 0 10px, transparent 10px 20px), #1c1930;
-  box-shadow:0 10px 24px rgba(0,0,0,.45); transition:transform .14s ease, border-color .15s, box-shadow .15s;}
-#screen-main .mm-arena:hover, #screen-main .mm-arena:focus-visible{transform:translateY(-3px); border-color:#e8c95a; outline:none;
-  box-shadow:0 0 0 4px rgba(201,162,39,.16), 0 16px 32px rgba(0,0,0,.55), 0 0 30px rgba(201,162,39,.2);}
-#screen-main .mm-arena .ma-ic{font-size:2rem; line-height:1; filter:drop-shadow(0 3px 6px rgba(0,0,0,.6));}
-#screen-main .mm-arena .ma-txt{flex:1 1 auto; display:flex; flex-direction:column; gap:.15rem; min-width:0;}
-#screen-main .mm-arena b{font-family:var(--font-d); font-size:clamp(1.05rem, 2vw, 1.45rem); color:#f6e6b8; text-shadow:0 2px 0 #000;}
-#screen-main .mm-arena .ma-desc{font-size:.82rem; color:var(--parch-d); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
-#screen-main .mm-arena .ma-badge{flex:0 0 auto; padding:.25rem .7rem; border-radius:999px; background:var(--gold); color:#2a1d05; font:700 .76rem var(--font-u); white-space:nowrap;}
-#screen-main .mm-arena .ma-badge[hidden]{display:none;}
+/* ---------- v183 메인 메뉴: 모드 카드 4장 (투기장 = 다른 모드와 같은 액자 + 게시판) ---------- */
+#screen-main .mm-modes{grid-template-columns:repeat(4, minmax(0, 1fr));}
+@media (max-width:820px){ #screen-main .mm-modes{grid-template-columns:repeat(2, minmax(0, 1fr));} }
+#screen-main .mm-mode.arena{--ar:760/1039; --tt:75.5%; --tl:11%; --tr:15%; --tb:5%;}
+#screen-main .mm-mode.arena .mm-art{background-image:url(/images/ui/mode_arena.webp);}
+#screen-main .mm-mode .ma-badge{position:absolute; top:19%; right:12%; padding:.2rem .6rem; border-radius:999px; background:var(--gold); color:#2a1d05;
+  font:700 clamp(.55rem, 3cqi, .78rem) var(--font-u); white-space:nowrap; box-shadow:0 3px 8px rgba(0,0,0,.5);}
+#screen-main .mm-mode .ma-badge[hidden]{display:none;}
 
 /* ---------- 투기장 화면 ---------- */
 #menu #screen-arena{width:min(60rem, 96vw); max-width:none;}
@@ -47,7 +41,9 @@
 .ar-warn{font-size:.85rem; color:#ffb3a6;}
 .ar-choices{display:flex; justify-content:center; gap:clamp(.6rem, 2.5vw, 1.6rem); flex-wrap:wrap;}
 .ar-choice{position:relative; padding:.35rem; border-radius:14px; border:2px solid transparent; background:transparent; cursor:pointer; transition:transform .14s, border-color .14s, background .14s;}
-.ar-choice .card{pointer-events:none; cursor:pointer;}
+.ar-choice .card{pointer-events:none; cursor:pointer; zoom:1.6;}   /* v183 고르는 카드를 크게 (화면이 넓을수록 더 크게) */
+@media (min-width:1500px) and (min-height:850px){ .ar-choice .card{zoom:2;} }
+@media (max-height:560px), (max-width:640px){ .ar-choice .card{zoom:1.2;} }
 .ar-choice:hover, .ar-choice:focus-visible{transform:translateY(-6px); border-color:rgba(232,201,90,.75); background:rgba(201,162,39,.08); outline:none;}
 .ar-choice.on{border-color:#e8c95a; background:rgba(201,162,39,.16); transform:translateY(-6px);}
 .ar-have{position:absolute; left:50%; bottom:-.2rem; transform:translateX(-50%); padding:.05rem .55rem; border-radius:99px; background:#2a2440; border:1px solid var(--gold-d); font-size:.72rem; white-space:nowrap; color:var(--parch);}

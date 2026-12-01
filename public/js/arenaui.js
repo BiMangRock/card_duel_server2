@@ -107,27 +107,11 @@ const Arena = (() => {
 
   function renderLobby(box) {
     const s = st.stats || {};
-    box.appendChild(section('ar-intro', `
-      <p class="ar-lead">카드 3장 중 1장을 30번 골라 즉석 덱을 만들고, <b>상급 AI(학습 모델)</b>와 계속 싸워요.<br><b>${ARENA.MAX_LOSSES}패</b>를 하거나 <b>${ARENA.MAX_WINS}승</b>을 하면 끝나고, 승수만큼 보상을 받아요.</p>
-      <ul class="ar-rules">
-        <li>🃏 같은 카드도 몇 장이든 넣을 수 있어요. 내 컬렉션과는 상관없어요.</li>
-        <li>🔁 이길 때마다 카드 3장 중 1장을 덱의 카드 하나와 바꿀 수 있어요.</li>
-        <li>✨ ${ARENA.BUFF_EVERY}승 · ${ARENA.BUFF_EVERY * 2}승 · ${ARENA.BUFF_EVERY * 3}승을 하면 내 특성을 하나 골라요.</li>
-        <li>😈 대신 이길 때마다 상대 AI 특성이 하나씩 늘고, 상대 덱에 희귀 · 특급 · 전설 카드가 더 많이 나와요.</li>
-        <li>⚠️ 판 도중에 새로고침하거나 나가면 그 판은 패배예요.</li>
-      </ul>`));
-    const tbl = section('ar-reward-table');
-    tbl.innerHTML = `<h4>보상</h4><div class="ar-rw">${ARENA.REWARDS.map((r, w) => `<span class="${w === ARENA.MAX_WINS ? 'top' : ''}"><b>${w}승</b>${esc(arenaRewardText(r))}</span>`).join('')}</div>`;
-    box.appendChild(tbl);
-    const rt = section('ar-reward-table ar-rates');                    // v181 카드 등급 확률 공개
-    rt.innerHTML = `<h4>카드 등급 확률 <small>3장은 모두 같은 등급 · 모험 · 보스 카드 포함</small></h4><table class="ar-rate-tbl"><tr><th>등급</th><th>보통</th><th>${ARENA.GUARANTEE_PICKS.join('·')}번째 · 교체 카드</th><th>카드 수</th></tr>${
-      arenaRateTable().map(x => `<tr class="r${RARITY_ORDER.indexOf(x.rarity)}"><td>${esc(x.rarity)}</td><td>${x.normal}%</td><td>${x.guarantee ? x.guarantee + '%' : '-'}</td><td>${x.cards}장</td></tr>`).join('')}</table>`;
-    box.appendChild(rt);
     box.appendChild(section('ar-stats', s.runs ? `<span>최고 <b>${s.best}승</b></span><span>평균 <b>${s.avg}승</b></span><span>${ARENA.MAX_WINS}승 <b>${s.twelve}번</b></span><span>이번 주 최고 <b>${s.weekBest}승</b></span><span>참가 <b>${s.runs}번</b></span>` : '<span>아직 투기장 기록이 없어요.</span>'));
     const btns = section('ar-btns');
     if (st.free > 0) btns.appendChild(btn(`무료 입장 (오늘 ${st.free}번)`, 'primary', () => enter(true)));
     const gold = Economy.get().gold;
-    btns.appendChild(btn(`입장 ${fmt(ARENA.ENTRY)}골드`, st.free > 0 ? '' : 'primary', () => enter(false), gold < ARENA.ENTRY ? `골드가 부족해요 (보유 ${fmt(gold)})` : `보유 ${fmt(gold)}골드`));
+    btns.appendChild(btn(`입장 ${fmt(ARENA.ENTRY)}골드`, st.free > 0 ? '' : 'primary', () => enter(false)));
     btns.appendChild(btn('투기장 순위 · 12승 덱 보기', '', () => window.open('/ranking#arena', '_blank', 'noopener')));
     box.appendChild(btns);
   }
@@ -170,7 +154,7 @@ const Arena = (() => {
     const info = section('ar-next');
     const n = run.nextAiCheats;
     const ar = run.nextAiRates ? arenaRateTable(run.nextAiRates) : null;
-    info.innerHTML = `<span>${esc(h.icon)} 내 영웅 능력 <b>${esc(h.name)}</b></span><span>😈 다음 상대 특성 <b>${n ? n + '개' : '없음'}</b></span>${ar ? `<span>🃏 다음 상대 덱 <b>${ar.slice(1).map(x => `${x.rarity} ${x.normal}%`).join(' · ')}</b></span>` : ''}<span>🎁 지금 그만두면 <b>${esc(arenaRewardText(run.nextReward))}</b></span>`;
+    info.innerHTML = `<span>${esc(h.icon)} 내 영웅 능력 <b>${esc(h.name)}</b></span><span>😈 다음 상대 특성 <b>${n ? n + '개' : '없음'}</b></span>${ar ? `<span>🃏 다음 상대 덱 <b>${ar.slice(1).map(x => `${x.rarity} ${x.normal}%`).join(' · ')}</b></span>` : ''}`;
     box.appendChild(info);
     const b = buffsHTML(run); if (b) box.appendChild(b);
     const btns = section('ar-btns');
@@ -222,10 +206,10 @@ const Arena = (() => {
   function retireBtn(run) {
     const wrap = section('ar-retire');
     const b = document.createElement('button'); b.type = 'button'; b.className = 'menu-btn danger-lite';
-    b.innerHTML = `그만두기<span class="desc">지금 보상: ${esc(arenaRewardText(arenaReward(run.wins)))}</span>`;
+    b.textContent = '그만두기';
     let armed = false;
     b.onclick = async () => {
-      if (!armed) { armed = true; b.classList.add('armed'); b.firstChild.textContent = '정말 그만둘까요? 한 번 더 누르면 끝나요'; setTimeout(() => { armed = false; if (b.isConnected) { b.classList.remove('armed'); b.firstChild.textContent = '그만두기'; } }, 4000); return; }
+      if (!armed) { armed = true; b.classList.add('armed'); b.textContent = '정말 그만둘까요? 한 번 더 누르면 끝나요'; setTimeout(() => { armed = false; if (b.isConnected) { b.classList.remove('armed'); b.textContent = '그만두기'; } }, 4000); return; }
       if (await call('retire')) { render(); showEnded(); }
     };
     wrap.appendChild(b); return wrap;

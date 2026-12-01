@@ -177,9 +177,8 @@
         <button type="button" class="mm-mode ai" onclick="showScreen('difficulty')"><span class="mm-art"><span class="mm-txt"><b>AI 대전</b></span></span></button>
         <button type="button" class="mm-mode pvp" onclick="PvpClient.openScreen()"><span class="mm-art"><span class="mm-txt"><b>유저 대전</b></span></span></button>
         <button type="button" class="mm-mode adv" onclick="openAdventure()"><span class="mm-art"><span class="mm-txt"><b>모험 모드</b></span></span></button>
+        <button type="button" class="mm-mode arena" onclick="Arena.open()"><span class="mm-art"><span class="mm-txt"><b>투기장</b></span><span class="ma-badge" id="arenaMenuBadge" hidden></span></span></button>   <!-- v183 투기장 (액자 그림 mode_arena.webp) -->
       </div>
-      <!-- v180 투기장: 그림 없이 띠 버튼 -->
-      <button type="button" class="mm-arena" onclick="Arena.open()"><span class="ma-ic" aria-hidden="true">⚔️</span><span class="ma-txt"><b>투기장</b><span class="ma-desc">카드 30장을 골라 상급 AI와 연전 · 12승에 도전</span></span><span class="ma-badge" id="arenaMenuBadge"></span></button>
       <div class="mm-dev">
         <button class="menu-btn dev" id="btnTest" style="display:none" onclick="openTestScreen()">테스트<span class="desc">개발자 전용 · 중급2 AI와 연습 · 내 영웅 체력·시작 마나·덱 장수를 직접 설정 (보상·골드 없음)</span></button>
         <button class="menu-btn dev" id="btnGoldTool" style="display:none" onclick="openGoldTool()">내 골드 설정<span class="desc">개발자 전용 · 시연용으로 골드를 채워요</span></button>
