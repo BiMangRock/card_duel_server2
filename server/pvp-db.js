@@ -9,7 +9,7 @@ const { PVP } = require(path.join(JS, 'pvp.js'));
 const { Economy } = require(path.join(JS, 'economy.js'));
 const { validateDeckOwned, validateDeckScope } = require(path.join(JS, 'collection.js'));
 const { ensureCollection, collectionOf } = require('./collection');
-const { walletRow, walletOut, ensureWallet } = require('./wallet');
+const { walletRow, walletOut, ensureWallet, ledger } = require('./wallet');
 const { RANK, ladderNew, ladderApply } = require(path.join(JS, 'rank.js'));
 
 // ---------- v127 랭크전 ----------
@@ -28,17 +28,21 @@ function legendPlace(uid, s = rankOf(uid)) {
     .get(RANK.LEGEND, s.legendWins, s.legendWins, s.legendAt ?? 0).n + 1;
 }
 const rankOut = uid => { const s = rankOf(uid); return { ...s, place: legendPlace(uid, s) }; };
+// v179 랭크전 매칭용 점수 (별 단위): 브론즈 3단계 0별 = 0, 한 단계 = STARS_PER_DIV, 한 등급 = DIVS 단계. 전설은 전설 승수만큼 더
+const rankScore = uid => { const s = rankOf(uid), per = RANK.STARS_PER_DIV, tierSize = RANK.DIVS * per;
+  if (s.tier >= RANK.LEGEND) return RANK.LEGEND * tierSize + Math.min(30, s.legendWins || 0);
+  return s.tier * tierSize + (RANK.DIVS - s.div) * per + s.stars; };
 // v128 전체 순위: 가입한 모든 계정 (랭크전을 안 했으면 브론즈 3 · 별 0). 랭크전 승/패 포함
 //  정렬: 전설(전설 승수 많은 순 → 먼저 전설에 온 순) → 높은 등급 → 높은 단계(1이 높음) → 별 많은 순 → 먼저 그 자리에 온 순 → 가입 순
 let boardCache = null;
 function fullBoard() {
   const users = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;              // 새로 가입하면 바로 반영
   if (boardCache && boardCache.users === users && Date.now() - boardCache.at < 5000) return boardCache.list;   // 5초 캐시 (공개 페이지 새로고침 대비)
-  const rows = db.prepare(`SELECT u.id, u.username, u.nickname, r.tier, r.div, r.stars, r.legend_wins, r.legend_at, r.updated_at,
+  const rows = db.prepare(`SELECT u.id, u.username, u.nickname, u.is_bot, r.tier, r.div, r.stars, r.legend_wins, r.legend_at, r.updated_at,
       (SELECT COUNT(*) FROM pvp_matches m WHERE m.ranked=1 AND m.winner=u.id) AS wins,
       (SELECT COUNT(*) FROM pvp_matches m WHERE m.ranked=1 AND m.winner IS NOT NULL AND m.winner!=u.id AND (m.p0=u.id OR m.p1=u.id)) AS losses
     FROM users u LEFT JOIN rank_state r ON r.user_id=u.id`).all();
-  const list = rows.map(r => ({ id: r.id, bot: isBot(r.username, r.nickname), name: r.nickname || r.username, username: r.username, tier: r.tier ?? 0, div: r.div ?? RANK.DIVS, stars: r.stars ?? 0, legendWins: r.legend_wins ?? 0,
+  const list = rows.map(r => ({ id: r.id, bot: !!r.is_bot, name: r.nickname || r.username, username: r.username, tier: r.tier ?? 0, div: r.div ?? RANK.DIVS, stars: r.stars ?? 0, legendWins: r.legend_wins ?? 0,
     legendAt: r.legend_at, at: r.updated_at ?? Infinity, wins: r.wins, losses: r.losses }));
   list.sort((a, b) => b.tier - a.tier
     || (a.tier >= RANK.LEGEND ? (b.legendWins - a.legendWins) || ((a.legendAt ?? 0) - (b.legendAt ?? 0)) : (a.div - b.div) || (b.stars - a.stars))
@@ -47,11 +51,8 @@ function fullBoard() {
   boardCache = { at: Date.now(), users, list };
   return list;
 }
-// v178 봇 계정 표시: 시연용 봇(card_bots) 아이디는 aibot01…, 부하 시험 계정은 sample1…, 봇 닉네임은 '봇_…' / '봇01_…'
-//  다른 규칙을 쓰려면 환경변수 PVP_BOT_RE (아이디·닉네임에 맞출 정규식)
-const BOT_RE = process.env.PVP_BOT_RE ? new RegExp(process.env.PVP_BOT_RE, 'i') : null;
-const isBot = (username, nickname) => BOT_RE ? BOT_RE.test(username || '') || BOT_RE.test(nickname || '')
-  : /^(aibot|sample)\d+$/i.test(username || '') || /^봇(_|\d)/.test(nickname || '');
+// v179 봇 계정 표시는 users.is_bot (관리자가 켜고 끈다 · 봇 계정 만들기 · seed-samples 가 켠다). 예전 정규식 규칙은 DB 를 처음 바꿀 때 한 번만 옮겼다 (db.js)
+const isBot = uid => !!(db.prepare('SELECT is_bot FROM users WHERE id=?').get(uid) || {}).is_bot;
 const boardOut = x => ({ place: x.place, name: x.name, tier: x.tier, div: x.div, stars: x.stars, legendWins: x.legendWins, wins: x.wins, losses: x.losses, bot: !!x.bot });
 // 목록 → 페이지: 검색(q) · 봇 빼기(bots=false 면 봇을 빼고 순위를 다시 매김) · offset/limit
 function pageOf(all, { offset = 0, limit = 50, q = '', bots = true } = {}) {
@@ -78,7 +79,7 @@ let normalCache = null;
 function normalStats() {
   const users = db.prepare('SELECT COUNT(*) AS n FROM pvp_matches WHERE ranked=0 AND friendly=0').get().n;
   if (normalCache && normalCache.n === users && Date.now() - normalCache.at < 5000) return normalCache.rows;
-  const rows = db.prepare(`SELECT u.id, u.username, u.nickname,
+  const rows = db.prepare(`SELECT u.id, u.username, u.nickname, u.is_bot,
       SUM(CASE WHEN m.winner=u.id THEN 1 ELSE 0 END) AS wins,
       SUM(CASE WHEN m.winner IS NOT NULL AND m.winner!=u.id THEN 1 ELSE 0 END) AS losses,
       SUM(CASE WHEN m.winner IS NULL THEN 1 ELSE 0 END) AS draws,
@@ -88,7 +89,7 @@ function normalStats() {
     GROUP BY u.id`).all().map(r => {
       const games = r.wins + r.losses + r.draws, score = r.wins + r.draws / 2;
       return { id: r.id, username: r.username, name: r.nickname || r.username, wins: r.wins, losses: r.losses, draws: r.draws, games, last: r.last,
-        rate: games ? score / games : 0, low: wilsonLow(score, games), bot: isBot(r.username, r.nickname) };
+        rate: games ? score / games : 0, low: wilsonLow(score, games), bot: !!r.is_bot };
     });
   normalCache = { at: Date.now(), n: users, rows };
   return rows;
@@ -162,7 +163,7 @@ function settle(g) {
     let wallet;
     if (reward > 0) {
       ensureWallet(winner);
-      db.prepare('UPDATE wallets SET gold=gold+?, rev=rev+1, updated_at=? WHERE user_id=?').run(reward, now, winner);   // rev 를 올려서, 낡은 화면(다른 탭)이 골드를 덮어쓰지 못하게
+      db.prepare('UPDATE wallets SET gold=gold+?, rev=rev+1, updated_at=? WHERE user_id=?').run(reward, now, winner); ledger(winner, reward, 'pvp', String(g.matchId));   // rev 를 올려서, 낡은 화면(다른 탭)이 골드를 덮어쓰지 못하게
       wallet = walletOut(walletRow(winner));
     }
     const out = g.uids.map(uid => {
@@ -223,5 +224,5 @@ function statsOf(uid) {
   return { record: { wins, losses, draws }, winGold: PVP.WIN_GOLD, rewardsToday: rewardsToday(uid, day), rank: rankOut(uid) };
 }
 
-module.exports = { saveReplay, replayList, replayGet, loadDeck, settle, statsOf, rankOf, rankOut, ranking, legendPlace, fullBoard, publicBoard, myBoardRow, invalidateBoard,
+module.exports = { saveReplay, replayList, replayGet, loadDeck, settle, statsOf, rankOf, rankOut, rankScore, ranking, legendPlace, fullBoard, publicBoard, myBoardRow, invalidateBoard,
   normalBoard, publicNormalBoard, myNormalRow, wilsonLow, isBot, RATE_MIN };

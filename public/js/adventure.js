@@ -52,6 +52,16 @@ const advChapterInfo = id => ADV_CHAPTERS.find(c => c.id === id) || { id, name: 
 // 한 챕터의 보스들을 단계 순서로
 const advChapterBosses = (list, chapter) => list.filter(b => b.chapter === chapter).sort((a, b) => (a.stage || 0) - (b.stage || 0));
 // 이 보스가 잠겨 있으면 "먼저 깨야 하는 보스"를, 열려 있으면 null 을 돌려준다.  isCleared(id) → bool
+// v179 보스 보상 골드 (화면 · 서버 공용 — 서버가 이 표로 골드를 준다). 등급: 치트가 없으면 AI 종류(중급/상급), 있으면 개수만큼 오른다
+const ADV_RANK_KEYS = ['mid', 'high', 'bronze', 'silver', 'gold', 'plat', 'emerald', 'diamond', 'master', 'gm', 'challenger'];
+const ADV_RANK_GOLD = { mid: 50, high: 100, bronze: 150, silver: 250, gold: 400, plat: 600, emerald: 900, diamond: 1300, master: 1800, gm: 2500, challenger: 4000 };
+const ADV_REPEAT_RATIO = 0.1, ADV_FINAL_REPEAT_GOLD = 100;   // 이미 깬 보스를 다시 이기면 보상의 10%, 챕터 마지막 단계는 100골드 고정
+const advBossRank = b => { const n = ((b && b.cheats) || []).length; return n <= 0 ? (b && b.tier === 'high' ? 'high' : 'mid') : ADV_RANK_KEYS[Math.min(n, 9) + 1]; };
+const advBossReward = b => (b && b.reward > 0 ? b.reward : ADV_RANK_GOLD[advBossRank(b)] || ADV_RANK_GOLD.mid);
+const advIsFinalStage = (b, list) => !!(b && b.chapter && !advChapterBosses(list, b.chapter).some(x => x.stage > b.stage));
+const advBossRepeatGold = (b, list) => advIsFinalStage(b, list) ? ADV_FINAL_REPEAT_GOLD : Math.max(1, Math.round(advBossReward(b) * ADV_REPEAT_RATIO));
+const advBossGold = (b, list, first) => first ? advBossReward(b) : advBossRepeatGold(b, list);
+
 function advBlocker(boss, list, isCleared) {
   if (!boss || !boss.chapter || !(boss.stage > 0)) return null;
   for (const b of advChapterBosses(list, boss.chapter)) {
@@ -140,4 +150,4 @@ const BOSS_DEFAULT = [
   deck:["불굴의 토레스", "채광 사상자", "시초자", "허기진 포식자", "바르덴 던그래스프", "채광 사상자", "벼락 마법사", "어둠가시 바느질꾼", "주문사수", "부화장 도우미", "거대한 토템 아이스오르", "검 제작의 대가", "공허의 영혼", "불꽃의 토템", "불꽃의 토템", "거머리 어미 발토라", "비겁한 밀고자", "견습 검사", "전장의 강령술사", "덱 탐색", "그훈의 피", "피의 소용돌이", "전력 질주", "스테레오 토템", "고대의 공허 사냥개", "비겁한 밀고자", "왕의 축복", "왕 크루쉬", "타르막", "거머리 어미 발토라"]},
 ];
 
-if (typeof module !== 'undefined') { module.exports = { BOSS_ICON_IMG, advBossIcon, ADV_TEMPLATE_REWARD_CARDS, YNU_4_DERIVED, YNU3_REWARDS, YNU_3_DERIVED, YNU2_REWARDS, ADV_OLD_TEMPLATE_DECKS, advRunNext, ADV_FILL_EPIC, ADV_FILL_LEGEND, ADV_LEGEND_SHARE, ADV_LEGACY_IDS, advFillDeck, YNU_COMMON, YNU_1_CARDS, YNU_2_CARDS, YNU_3_CARDS, YNU_4_CARDS, YNU_FINAL_CARDS, SUNEUNG_REWARDS, ADV_TEMPLATE_REWARDS, ADV_BUNDLES, advMakeBundles, SUNEUNG_CARDS, advIsImgIcon, advCleanIcon, ADV_CHAPTERS, ADV_MAX_STAGE, ADV_MAX_REWARD_CARDS, ADV_REWARD_COPIES, ADV_TEMPLATES, BOSS_DEFAULT, advCleanFields, advChapterInfo, advChapterBosses, advBlocker }; }
+if (typeof module !== 'undefined') { module.exports = { ADV_RANK_KEYS, ADV_RANK_GOLD, ADV_REPEAT_RATIO, ADV_FINAL_REPEAT_GOLD, advBossRank, advBossReward, advIsFinalStage, advBossRepeatGold, advBossGold, BOSS_ICON_IMG, advBossIcon, ADV_TEMPLATE_REWARD_CARDS, YNU_4_DERIVED, YNU3_REWARDS, YNU_3_DERIVED, YNU2_REWARDS, ADV_OLD_TEMPLATE_DECKS, advRunNext, ADV_FILL_EPIC, ADV_FILL_LEGEND, ADV_LEGEND_SHARE, ADV_LEGACY_IDS, advFillDeck, YNU_COMMON, YNU_1_CARDS, YNU_2_CARDS, YNU_3_CARDS, YNU_4_CARDS, YNU_FINAL_CARDS, SUNEUNG_REWARDS, ADV_TEMPLATE_REWARDS, ADV_BUNDLES, advMakeBundles, SUNEUNG_CARDS, advIsImgIcon, advCleanIcon, ADV_CHAPTERS, ADV_MAX_STAGE, ADV_MAX_REWARD_CARDS, ADV_REWARD_COPIES, ADV_TEMPLATES, BOSS_DEFAULT, advCleanFields, advChapterInfo, advChapterBosses, advBlocker }; }

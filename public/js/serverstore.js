@@ -2,6 +2,8 @@
 //  - 게임이 시작되기 전에 /api/save 로 한 번 불러와서 메모리에 둔다. 게임 코드는 이전처럼 "동기"로 읽고 쓴다.
 //  - 바뀐 값은 바로 서버로 보낸다(순서대로, 같은 종류가 밀려 있으면 최신 값만). 네트워크가 끊기면 3초마다 다시 시도한다.
 //  - 골드는 저장 번호(rev)로 다른 기기/탭과의 충돌을 감지한다. 충돌하면 이 탭의 저장을 멈추고 새로고침을 안내한다.
+//  - v179 골드는 서버가 계산한다. 화면은 골드를 보내지 않고, AI 판은 aiStart/aiFinish(판 번호), 모험 승리는 clearBoss 로 알린다.
+//         서버가 돌려준 지갑(adoptWallet)이 언제나 정답이다. 화면의 Economy 계산은 결과를 바로 보여 주는 용도일 뿐이다.
 //  - 로드 순서: economy.js 다음, ui.js 앞.  ui.js 는 ServerStore.ready 가 끝난 뒤에 시작한다.
 (() => {
   'use strict';
@@ -40,22 +42,12 @@
   async function send(job) {
     let res;
     try {
-      if (job.k === 'wallet') res = await call('PUT', '/api/wallet', { ...job.v, rev });
-      else if (job.k === 'deck') res = await call('PUT', '/api/deck', { deck: job.v });
+      if (job.k === 'deck') res = await call('PUT', '/api/deck', { deck: job.v });
       else if (job.k === 'advDeck') res = await call('PUT', '/api/adventure/deck', { deck: job.v });
       else if (job.k === 'bosses') res = await call('PUT', '/api/bosses', { bosses: job.v });
-      else res = await call('POST', '/api/adventure/clear', { bossId: job.v });
+      else return 'drop';
     } catch (e) { return 'retry'; }
     if (res.ok) {
-      if (job.k === 'wallet' && res.data.wallet) rev = res.data.wallet.rev;
-      if (job.k === 'clear' && res.data.collection) {                  // v117: 첫 클리어 보상 카드가 들어온 최신 컬렉션
-        S.collection = res.data.collection;
-        if (res.data.granted && res.data.granted.length && S.onCardsGranted) S.onCardsGranted(res.data.granted);
-        if (res.data.chapter) { if (res.data.run) S.runs[res.data.chapter] = res.data.run; else delete S.runs[res.data.chapter]; }   // v117 입학(런) 진행
-        if (res.data.graduated && S.onGraduated) S.onGraduated(res.data.chapter);
-        if (res.data.chapter && S.onRunChange) S.onRunChange(res.data.chapter);
-        if (res.data.offer) { S.offers = S.offers.filter(o => o.bossId !== res.data.offer.bossId).concat([res.data.offer]); if (S.onOffer) S.onOffer(res.data.offer); }   // v117 보상 묶음
-      }
       return 'ok';
     }
     if (res.status === 409) return 'conflict';
@@ -72,11 +64,9 @@
     try {
       for (;;) {
         let job = null;
-        if (pending.wallet) job = { k: 'wallet', v: pending.wallet };
-        else if (pending.deck) job = { k: 'deck', v: pending.deck };
+        if (pending.deck) job = { k: 'deck', v: pending.deck };
         else if (pending.advDeck) job = { k: 'advDeck', v: pending.advDeck };
         else if (pending.bosses !== undefined) job = { k: 'bosses', v: pending.bosses };
-        else if (pending.clears.size) job = { k: 'clear', v: pending.clears.values().next().value };
         if (!job) break;
         const r = await send(job);
         if (r === 'retry') {
@@ -89,11 +79,9 @@
           banner('다른 곳에서 먼저 저장됐어요. 새로고침해 주세요.', true);
           return;
         }
-        if (job.k === 'wallet') { if (pending.wallet === job.v) pending.wallet = null; }
-        else if (job.k === 'deck') { if (pending.deck === job.v) pending.deck = null; }
+        if (job.k === 'deck') { if (pending.deck === job.v) pending.deck = null; }
         else if (job.k === 'advDeck') { if (pending.advDeck === job.v) pending.advDeck = null; }
         else if (job.k === 'bosses') { if (pending.bosses === job.v) pending.bosses = undefined; if (r === 'ok') bossMsg('✔ 서버에 저장됨 (' + new Date().toLocaleTimeString() + ')'); }
-        else pending.clears.delete(job.v);
       }
       if (warned) banner(null);                        // 재시도 끝에 다 저장됐으면 알림 지우기
     } finally { running = false; }
@@ -123,7 +111,53 @@
   };                                                                          // v117: 서버가 보상 카드를 지급했을 때 ui.js 가 알림을 띄운다
   S.owned = name => S.collection[name] || 0;       // 내가 가진 카드 장수 (4단계)
   S.hasCleared = id => !!S.cleared[id];
-  S.markCleared = id => { if (!S.cleared[id]) S.cleared[id] = Date.now(); pending.clears.add(id); flush(); };
+  // v179 모험 승리: 판 번호(ticket)와 함께 서버에 알린다. 서버가 보상 골드를 계산해 지갑에 넣는다.
+  //  너무 빨리 끝난 판(425)은 서버가 알려 준 만큼 기다렸다가, 연결이 끊기면 3초마다 다시 보낸다. 반환: 서버 응답 data | null
+  const applyClear = d => {
+    if (d.wallet) S.adoptWallet(d.wallet);
+    if (!d.collection) return;
+    S.collection = d.collection;                                   // v117: 첫 클리어 보상 카드가 들어온 최신 컬렉션
+    if (d.granted && d.granted.length && S.onCardsGranted) S.onCardsGranted(d.granted);
+    if (d.chapter) { if (d.run) S.runs[d.chapter] = d.run; else delete S.runs[d.chapter]; }   // v117 입학(런) 진행
+    if (d.graduated && S.onGraduated) S.onGraduated(d.chapter);
+    if (d.chapter && S.onRunChange) S.onRunChange(d.chapter);
+    if (d.offer) { S.offers = S.offers.filter(o => o.bossId !== d.offer.bossId).concat([d.offer]); if (S.onOffer) S.onOffer(d.offer); }   // v117 보상 묶음
+  };
+  // 판 번호가 걸린 요청: 서버가 425(너무 빨리 끝남)면 기다렸다가, 연결 오류 · 5xx 면 3초 뒤 다시. 반환 {ok, status, data}
+  async function ticketCall(url, body) {
+    let warned = false;
+    for (let i = 0; i < 200; i++) {
+      let r; try { r = await call('POST', url, body); } catch (e) { r = null; }
+      if (r && r.status === 425) { const ms = Math.min(120000, Number(r.data && r.data.waitMs) || 3000); if (!warned) { warned = true; banner('결과를 확인하는 중이에요…', false); } await sleep(ms + 300); continue; }
+      if (!r || r.status >= 500 || r.status === 429) { warned = true; banner('저장 실패, 다시 시도하는 중', false); await sleep(3000); continue; }
+      if (warned) banner(null);
+      return r;
+    }
+    return { ok: false, status: 0, data: { error: '서버에 저장하지 못했어요.' } };
+  }
+  S.clearBoss = async (id, ticket) => {
+    if (!S.cleared[id]) S.cleared[id] = Date.now();
+    const r = await ticketCall('/api/adventure/clear', { bossId: id, ticket });
+    if (r.data && r.data.wallet) S.adoptWallet(r.data.wallet);
+    if (!r.ok) { banner('⚠ 모험 결과가 저장되지 않았어요: ' + ((r.data && r.data.error) || r.status), false); return null; }
+    applyClear(r.data); return r.data;
+  };
+  S.markCleared = id => { if (!S.cleared[id]) S.cleared[id] = Date.now(); };   // 예전 호출 호환 (서버에는 clearBoss 로만 알린다)
+  // v179 AI 판 시작: {difficulty, mode:'normal'|'bet', bet, tier} | {mode:'adventure', bossId}. 반환 {ok, id, roll?, pool?} | {ok:false, error}
+  S.aiStart = async opts => {
+    if (S.locked) return { ok: false, error: '다른 곳에서 먼저 저장됐어요. 새로고침해 주세요.' };
+    let r; try { r = await call('POST', '/api/ai/start', opts); } catch (e) { return { ok: false, error: '서버에 연결할 수 없어요.' }; }
+    if (r.data && r.data.wallet) S.adoptWallet(r.data.wallet);
+    return r.ok ? { ok: true, ...r.data } : { ok: false, error: (r.data && r.data.error) || '판을 시작하지 못했어요.' };
+  };
+  // v179 AI 판 끝: winner 'me'|'opp'|'draw'. 서버가 정산한 결과 {ok, summary} (summary 는 Economy.settle 과 같은 모양)
+  S.aiFinish = async (id, winner) => {
+    if (!id) return { ok: false };
+    const r = await ticketCall('/api/ai/finish', { id, winner });
+    if (r.data && r.data.wallet) S.adoptWallet(r.data.wallet);
+    if (!r.ok) { if (r.status !== 409) banner('⚠ 판 결과가 저장되지 않았어요: ' + ((r.data && r.data.error) || r.status), false); return { ok: false, error: r.data && r.data.error }; }
+    return { ok: true, summary: r.data.summary };
+  };
   // 보스 목록 (v116): 읽기는 메모리, 쓰기는 개발자만 서버로 (서버가 한 번 더 권한·덱을 검사한다)
   S.onBossMsg = null;
   const bossMsg = t => { if (S.onBossMsg) S.onBossMsg(t); };
@@ -131,14 +165,10 @@
   S.flushNow = flush;
 
   // Economy 에 꽂는 저장소: 읽기는 메모리, 쓰기는 서버로
+  //  v179 쓰기는 메모리만 (골드는 서버가 계산해 돌려준다 → adoptWallet)
   const walletStore = {
     read() { return S.wallet; },
-    write(save) {
-      if (S.locked) return;
-      const w = strip(save), snap = JSON.stringify(w);
-      if (snap === lastSnap) return;                 // 달라진 게 없으면 안 보냄
-      lastSnap = snap; S.wallet = w; pending.wallet = w; flush();
-    },
+    write(save) { S.wallet = strip(save); lastSnap = JSON.stringify(S.wallet); },
   };
 
   // ---------- 상점 (5단계) ----------
@@ -212,10 +242,10 @@
   S.disenchantExtra = () => progCall('/api/disenchant-extra');
   S.rerollQuest = index => progCall('/api/quests/reroll', { index });
   // 한 판이 끝나면 기록을 보낸다. 퀘스트 보상 골드는 서버가 지갑에 넣으므로, 밀린 골드 저장을 먼저 끝내고 저장 번호(rev)를 같이 보낸다
-  S.reportGame = async (stats, beaten) => {   // v163 beaten = 이긴 판에서 상대가 가졌던 특성 id (도감)
-    if (S.locked) return { ok: false };
+  S.reportGame = async (stats, beaten, ref) => {   // v163 beaten = 이긴 판에서 상대가 가졌던 특성 id (도감) · v179 ref = 'ai:<판 번호>' | 'pvp:<판 번호>'
+    if (S.locked || !ref) return { ok: false };
     if (!(await waitWalletSaved())) return { ok: false };
-    let r; try { r = await call('POST', '/api/quests/report', { stats, rev, beaten: beaten || [] }); } catch (e) { return { ok: false }; }
+    let r; try { r = await call('POST', '/api/quests/report', { stats, rev, beaten: beaten || [], ref }); } catch (e) { return { ok: false }; }
     if (r.status === 409) { S.locked = true; banner('다른 곳에서 먼저 저장됐어요. 새로고침해 주세요.', true); return { ok: false }; }
     if (!r.ok) return { ok: false };
     const d = r.data;
@@ -264,6 +294,8 @@
         if (!r.ok) throw new Error('HTTP ' + r.status);
         const d = await r.json();
         S.wallet = strip(d.wallet); rev = d.wallet.rev; lastSnap = JSON.stringify(S.wallet);
+        if (d.forfeitedBet > 0) S.wallet.bet = d.forfeitedBet;     // v179 서버가 끝나지 않은 판을 무효로 했다 → Economy.load 가 '배팅을 잃었어요' 안내를 띄운다
+        S.minWinMs = d.minWinMs || 0;
         S.deck = Array.isArray(d.deck) ? d.deck : null;
         S.advDeck = Array.isArray(d.advDeck) ? d.advDeck : null;
         S.cleared = (d.adventure && d.adventure.cleared) || {};
@@ -284,6 +316,6 @@
   })();
 
   window.addEventListener('beforeunload', e => {     // 아직 못 보낸 변경이 있으면 닫기 전에 경고
-    if (pending.wallet || pending.deck || pending.advDeck || pending.clears.size) { e.preventDefault(); e.returnValue = ''; }
+    if (pending.deck || pending.advDeck) { e.preventDefault(); e.returnValue = ''; }
   });
 })();

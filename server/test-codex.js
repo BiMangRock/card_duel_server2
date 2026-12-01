@@ -1,6 +1,7 @@
 // test-codex.js — v163 특성 도감: 이긴 판의 특성 → 처음이면 100골드, 두 번째부터는 횟수만 (임시 DB)
 process.env.DB_PATH = ':memory:';
 const assert = require('assert');
+const { doneRef, setGold } = require('./test-ticket');   // v179 퀘스트는 끝난 판 번호로만
 const http = require('http');
 const path = require('path');
 const express = require('express');
@@ -26,7 +27,7 @@ const server = http.createServer(app).listen(0, async () => {
     const win = { games: 1, wins: 1, cheatWins: 1 };
 
     // 이긴 판: 새 특성 2개 + 가짜 id 는 무시 → 200골드
-    r = await call('POST', '/api/quests/report', { stats: win, rev, beaten: ['armor', 'recycle2', 'bogus', 'armor'] });
+    r = await call('POST', '/api/quests/report', { stats: win, rev, beaten: ['armor', 'recycle2', 'bogus', 'armor'], ref: doneRef('codex1', { cheats: ['armor', 'recycle2', 'mirror'] }) });
     assert.strictEqual(r.status, 200, JSON.stringify(r.data));
     assert.deepStrictEqual(r.data.codexNew.map(x => x.id).sort(), ['armor', 'recycle2']);
     assert.strictEqual(r.data.wallet.gold - gold >= 200, true);
@@ -36,27 +37,27 @@ const server = http.createServer(app).listen(0, async () => {
     gold = r.data.wallet.gold; rev = r.data.wallet.rev;
 
     // 같은 특성을 또 이김 → 골드 없음, 이긴 횟수만
-    r = await call('POST', '/api/quests/report', { stats: win, rev, beaten: ['armor'] });
+    r = await call('POST', '/api/quests/report', { stats: win, rev, beaten: ['armor'], ref: doneRef('codex1', { cheats: ['armor', 'recycle2', 'mirror'] }) });
     assert.strictEqual(r.data.codexNew.length, 0); assert.strictEqual(r.data.codex.got.armor.wins, 2);
     gold = r.data.wallet.gold; rev = r.data.wallet.rev;
 
     // 진 판에 특성을 보내도 도감에 안 들어감
-    r = await call('POST', '/api/quests/report', { stats: { games: 1, wins: 0, cheatWins: 1 }, rev, beaten: ['mirror'] });
+    r = await call('POST', '/api/quests/report', { stats: { games: 1, wins: 0, cheatWins: 1 }, rev, beaten: ['mirror'], ref: doneRef('codex1', { won: false, cheats: ['armor', 'recycle2', 'mirror'] }) });
     assert.strictEqual(r.data.codexNew.length, 0); assert.ok(!r.data.codex.got.mirror);
     rev = r.data.wallet.rev;
 
     // 오래된 저장 번호 → 409
-    r = await call('POST', '/api/quests/report', { stats: win, rev: rev - 1, beaten: ['mirror'] });
+    r = await call('POST', '/api/quests/report', { stats: win, rev: rev - 1, beaten: ['mirror'], ref: doneRef('codex1', { cheats: ['armor', 'recycle2', 'mirror'] }) });
     assert.strictEqual(r.status, 409);
 
     // 퀘스트: 특성 있는 상대 2승 (cheat2) — 오늘 퀘스트에 넣어 두고 확인
     const uid = db.prepare("SELECT id FROM users WHERE username='codex1'").get().id;
     db.prepare('UPDATE player_progress SET quests_json=? WHERE user_id=?').run(JSON.stringify([{ id: 'cheat2', prog: 0, done: false }]), uid);
-    r = await call('POST', '/api/quests/report', { stats: win, rev, beaten: ['mirror'] }); rev = r.data.wallet.rev;
+    r = await call('POST', '/api/quests/report', { stats: win, rev, beaten: ['mirror'], ref: doneRef('codex1', { cheats: ['armor', 'recycle2', 'mirror'] }) }); rev = r.data.wallet.rev;
     assert.strictEqual(r.data.quests.list[0].prog, 1);
-    r = await call('POST', '/api/quests/report', { stats: win, rev, beaten: [] }); rev = r.data.wallet.rev;
+    r = await call('POST', '/api/quests/report', { stats: win, rev, beaten: [], ref: doneRef('codex1', { cheats: ['armor', 'recycle2', 'mirror'] }) }); rev = r.data.wallet.rev;
     assert.strictEqual(r.data.quests.list[0].prog, 1, '특성 없는 승리는 세지 않음');
-    r = await call('POST', '/api/quests/report', { stats: win, rev, beaten: ['armor'] });
+    r = await call('POST', '/api/quests/report', { stats: win, rev, beaten: ['armor'], ref: doneRef('codex1', { cheats: ['armor', 'recycle2', 'mirror'] }) });
     assert.ok(r.data.completed.some(q => q.id === 'cheat2' && q.gold === 70), JSON.stringify(r.data.completed));
     console.log('test-codex: 모두 통과');
   } catch (e) { console.error(e); process.exitCode = 1; }

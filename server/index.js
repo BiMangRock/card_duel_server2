@@ -8,6 +8,8 @@ const saves = require('./saves');
 const shop = require('./shop');
 const pvp = require('./pvp');
 require('./db');                                         // DB 연결·테이블 생성
+const admin = require('./admin');                        // v179 운영 도구 (상태 · 골드 급증 · 봇 계정 · 백업)
+const backup = require('./backup');                      // v179 DB 자동 백업
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '127.0.0.1';            // 같은 와이파이의 다른 기기에서 접속하려면 HOST=0.0.0.0
@@ -31,9 +33,13 @@ app.use((req, res, next) => {
   next();
 });
 
+app.use('/api', admin.requestMeter);                     // v179 요청 수 · 응답 시간 (/api/admin/stats)
+app.use(auth.proxyCheck);                                // v179 프록시 헤더가 오는데 TRUST_PROXY 가 꺼져 있으면 한 번 경고
 app.get('/api/health', (req, res) => res.json({ ok: true }));
 app.use('/api', pvp.publicRouter);                       // v128 공개 순위 (로그인 없이) — 다른 API 보다 먼저
+app.use('/api', admin.createAdminRouter({ core: pvp.core }));   // v179 /api/admin/* (자기 권한 검사 · STATS_TOKEN 도 받으려고 로그인 필수 라우터보다 먼저)
 app.use('/api', auth.router);
+app.use('/api', require('./aimatch').router);           // v179 AI 대전 · 배팅 · 모험 판 번호 (골드는 서버가 계산) — saves 보다 먼저 (/ai 만 받는다)
 app.use('/api', saves.router);
 app.use('/api', require('./bosses').router);           // v116: 보스 목록 (읽기: 로그인 / 쓰기: 개발자)
 app.use('/api', shop.router);
@@ -117,6 +123,7 @@ const server = app.listen(PORT, HOST, () => {
   if (!fs.existsSync(IMAGES)) console.warn('⚠ images/ 폴더가 없어요. 기존 프로젝트의 images 폴더를 이 폴더(프로젝트 루트)에 복사해 주세요.');
 });
 
+backup.start();                                          // v179 켤 때 한 번 + BACKUP_HOURS 마다
 pvp.attachWs(server);                                   // v148 유저 대전 실시간 통로: 웹소켓 /api/pvp/ws (Quick Tunnel 은 SSE 를 막는다)
 
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { try { pvp.core.shutdown(); } catch (_) {} server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 1500).unref(); });

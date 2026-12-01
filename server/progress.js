@@ -6,7 +6,8 @@ const crypto = require('crypto');
 const express = require('express');
 const db = require('./db');
 const { requireAuth } = require('./auth');
-const { ensureWallet, walletOut } = require('./wallet');
+const { ensureWallet, walletOut, ledger } = require('./wallet');
+const aimatch = require('./aimatch');   // v179 퀘스트는 서버가 아는 판(판 번호)으로만 기록한다
 const { ensureCollection, collectionOf, CARD_POOL } = require('./collection');
 const JS = path.join(__dirname, '..', 'public', 'js');
 const { PROGRESS, craftableCard, cleanStats } = require(path.join(JS, 'progress.js'));
@@ -150,14 +151,20 @@ router.post('/disenchant-extra', (req, res) => {
 });
 
 // ---------- 일일 퀘스트 ----------
-// 한 판이 끝날 때 화면이 보낸다. {stats, rev, beaten}. 완료된 퀘스트의 골드를 지갑에 넣는다.
+// 한 판이 끝날 때 화면이 보낸다. {stats, rev, beaten, ref}. 완료된 퀘스트의 골드를 지갑에 넣는다.
+//  v179 ref = 'ai:<판 번호>' (AI 대전 · 배팅 · 모험, 서버가 정산을 마친 판) | 'pvp:<판 번호>' (유저 대전). 판 하나에 한 번만.
+//       이겼는지 · 유저 대전인지 · 모험인지는 서버가 아는 값으로 덮어쓴다. 도감 특성은 그 판 상대가 실제로 가진 특성만
 //  v163 beaten = 이긴 판에서 상대가 가졌던 특성 id 들 → 도감에 없던 특성마다 CODEX_GOLD 골드 (오늘 판 수 제한과 상관없이)
 router.post('/quests/report', (req, res) => {
   const uid = req.user.id, b = req.body || {};
   if (!Number.isInteger(b.rev)) return res.status(400).json({ error: '잘못된 요청이에요.' });
   const st = cleanStats(b.stats);
-  const beaten = st.wins ? [...new Set((Array.isArray(b.beaten) ? b.beaten : []).map(String))].filter(id => CHEAT_IDS.has(id)).slice(0, 12) : [];
-  if (!beaten.length) st.cheatWins = 0;
+  const q = aimatch.questRef(uid, b.ref);
+  if (!q.ok) return res.status(q.status).json({ error: q.error });
+  st.games = 1; st.wins = q.won ? 1 : 0; st.pvp = q.pvp; st.adv = q.adv;
+  const allowed = new Set(q.cheats);
+  const beaten = st.wins ? [...new Set((Array.isArray(b.beaten) ? b.beaten : []).map(String))].filter(id => CHEAT_IDS.has(id) && allowed.has(id)).slice(0, 26) : [];
+  st.cheatWins = beaten.length ? 1 : 0;
   db.exec('BEGIN IMMEDIATE');
   try {
     const r = rowOf(uid), w = ensureWallet(uid);
@@ -179,7 +186,11 @@ router.post('/quests/report', (req, res) => {
     if (gold) {
       const upd = db.prepare('UPDATE wallets SET gold=gold+?, rev=rev+1, updated_at=? WHERE user_id=? AND rev=?').run(gold, Date.now(), uid, w.rev);
       if (!upd.changes) throw new Error('wallet changed');
+      const cg = codexNew.length * PROGRESS.CODEX_GOLD;
+      if (cg) ledger(uid, cg, 'codex', b.ref);
+      if (gold - cg) ledger(uid, gold - cg, 'quest', b.ref);
     }
+    aimatch.markReported(uid, b.ref);
     db.exec('COMMIT');
     res.json({ ok: true, completed, codexNew, gold, capped, ...progressOut(uid), wallet: walletOut(ensureWallet(uid)) });
   } catch (e) { try { db.exec('ROLLBACK'); } catch (_) {} console.error('quests/report 실패:', e); res.status(500).json({ error: '서버 오류가 났어요.' }); }

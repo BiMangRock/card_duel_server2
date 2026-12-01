@@ -881,7 +881,8 @@ function finishGame(){
   const winner=Host.state.winner;
   if(winner===MY && !game.devTest && (game.mode==='adventure' || game.mode==='bet')){   // v163 이겨낸 특성 (도감)
     game.beatenIds=oppTraits().filter(t=>!t.unique && !t.gained).map(t=>t.id); game.beatenNew=game.beatenIds.filter(id=>!codexHas(id)); }
-  if(game.mode!=='test' && !game.devTest){ const md=game.mode, bt=(game.beatenIds||[]).slice(); setTimeout(()=>QStats.finish(winner===MY, md, bt), 0); }   // v132 퀘스트 기록 (골드 정산이 저장 대기열에 들어간 뒤에 보낸다)
+  if(game.mode!=='test' && !game.devTest){ const g=game, md=game.mode, bt=(game.beatenIds||[]).slice();   // v132 퀘스트 기록 · v179 서버 정산(판 번호)이 끝난 뒤에 그 판 번호로 보낸다
+    setTimeout(async()=>{ try{ await g.settleP; }catch(_){} if(g.ticket) QStats.finish(winner===MY, md, bt, 'ai:'+g.ticket); else QStats.cur=null; }, 0); }
   if(game.mode==='adventure'){                         // v114 모험: 이기면 등급별 골드 보상 (첫 클리어 전액, 재도전은 일부)
     if(winner===MY){
       if(window.SuneungFx && SuneungFx.isSuneung(game.boss) && !game.replay && !game.spectate){ SuneungFx.queueEnding();   // v166 수능 보스: 이길 때마다 엔딩 크레딧 (개발자 보스 건너뛰기 포함)
@@ -889,8 +890,8 @@ function finishGame(){
       if(game.devTest){ logLine('시험 대전 종료: 승리 (기록·보상 없음)'); }
       else {
         const first=!AdventureBook.has(game.boss.id), full=bossReward(game.boss), amount=first?full:bossRepeatGold(game.boss);   // v123 마지막 단계 재클리어는 100골드
-        const sv=Economy.get(); Economy.set({...sv, gold:sv.gold+amount}); updateWallet();
-        AdventureBook.clear(game.boss.id);
+        const sv=Economy.get(); Economy.set({...sv, gold:sv.gold+amount}); updateWallet();   // 바로 보여 주기용 (v179 실제 골드는 서버가 계산해 돌려준다)
+        { const g=game; g.settleP=AdventureBook.clear(game.boss.id, game.ticket).then(d=>{ updateWallet(); if(d && game===g && $('overlay').classList.contains('show')) $('overlayReward').innerHTML=rewardHTML(); }); }
         const gotCards=first && game.boss.rewardCards && game.boss.rewardCards.length ? rewardCardsText(game.boss.rewardCards) : '';   // v117: 첫 클리어 보상 카드 (서버가 지급)
         const next=game.boss.chapter ? advChapterBosses(BossBook.get(), game.boss.chapter).find(b=>b.stage>game.boss.stage) : null;
         const grad=!!(game.boss.chapter && !next);                                                    // v117 마지막 단계 → 졸업
@@ -903,6 +904,7 @@ function finishGame(){
       }
     } else {
       logLine(winner===null?'무승부':'패배');
+      if(!game.devTest && game.ticket) game.settleP=ServerStore.aiFinish(game.ticket, winner===null?'draw':'opp');   // v179 판 번호 닫기
       if(winner===OPP && game.boss.chapter && !game.devTest && runOf(game.boss.chapter)){         // v117 입학(런): 지면 처음부터
         game.advReward=`<span class="minus">유급</span><span class="sub2">덱 잠금 해제</span>`;
         ServerStore.loseRun(game.boss.id).then(()=>{ if($('screen-adventure').classList.contains('show')) openAdventure(); });
@@ -913,9 +915,13 @@ function finishGame(){
   }
   if(game.mode==='test'){ logLine(winner===null?'테스트 종료: 무승부':winner===MY?'테스트 종료: 승리':'테스트 종료: 패배'); return; }   // v54
   const r=Economy.settle(Economy.get(), {difficulty:game.key, mode:game.mode, bet:game.bet, payoutPct:game.tier, pool:game.pool, winner});
-  Economy.set(r.save);
+  Economy.set(r.save);                                 // 바로 보여 주기용. v179 실제 정산은 서버 (/api/ai/finish) → 받은 결과로 바꿔 그린다
   game.result=r.summary;
   updateWallet();
+  { const g=game; g.settleP=ServerStore.aiFinish(g.ticket, winner===MY?'me':winner===null?'draw':'opp').then(res=>{
+      updateWallet();
+      if(res && res.ok && res.summary){ g.result=res.summary; if(game===g && $('overlay').classList.contains('show')) $('overlayReward').innerHTML=rewardHTML(); }
+    }); }
   const m=r.summary;
   if(m.kind==='easy') logLine(m.win?`보상 +${m.payout}골드`:'보상 없음');
   else if(m.kind==='bet') logLine(m.win?`배팅 성공 +${fmt(m.net)}골드`:m.draw?'무승부: 배팅 금액 환불':`배팅 실패 -${fmt(m.bet)}골드`);
@@ -972,10 +978,10 @@ const QStats = {
     else if(a.type==='ATTACK') c.attacks++;
     else if(a.type==='HERO_POWER') c.powers++; },
   event(ev){ const c=this.cur; if(c && ev.type==='damage' && ev.target && ev.target.kind==='hero' && ev.target.seat===OPP && ev.amount>0) c.face+=ev.amount; },
-  async finish(won, mode, beaten){
-    const c=this.cur; this.cur=null; if(!c || !window.ServerStore || !ServerStore.reportGame) return;
+  async finish(won, mode, beaten, ref){   // v179 ref = 'ai:<판 번호>' | 'pvp:<판 번호>' (서버가 아는 판으로만 기록)
+    const c=this.cur; this.cur=null; if(!c || !ref || !window.ServerStore || !ServerStore.reportGame) return;
     c.wins=won?1:0; c.pvp=mode==='pvp'?1:0; c.adv=mode==='adventure'?1:0; c.cheatWins=(won && beaten && beaten.length)?1:0;   // v163
-    const g=game, r=await ServerStore.reportGame(c, won ? (beaten||[]) : []);
+    const g=game, r=await ServerStore.reportGame(c, won ? (beaten||[]) : [], ref);
     if(r && r.ok){ updateWallet();
       const msgs=[...(r.codexNew||[]).map(x=>`도감 등록 ${(cheatById(x.id)||{}).name||x.id} +${x.gold}골드`), ...(r.completed||[]).map(q=>`퀘스트 완료 +${q.gold}골드`)];   // v163
       msgs.forEach((t,i)=>setTimeout(()=>toast(t, 'gold'), 600+i*1800)); updateQuestMenuDesc();
@@ -2659,14 +2665,18 @@ function openBetScreen(){
 $('betInput').addEventListener('input', refreshBetUI);
 $('betInput').addEventListener('change', ()=>{ $('betInput').value=readBet(); refreshBetUI(); });
 $('betRange').addEventListener('input', ()=>{ $('betInput').value=$('betRange').value; refreshBetUI(); });
+let betBusy=false;
 async function confirmBet(){
+  if(betBusy) return;
   const amount=readBet();
-  const placed=Economy.placeBet(Economy.get(), amount);
-  if(!placed){ refreshBetUI(); return; }
-  Economy.set(placed);                         // 시작 시점에 차감하고 즉시 저장
-  const roll=rollCheats(betTier, Math.random, cheatTableOf());              // v163 특성을 먼저 뽑아 보여 준다 (배팅금은 이미 걸림 → 취소 없이 대전 시작만)
+  if(!Economy.placeBet(Economy.get(), amount)){ refreshBetUI(); return; }
+  betBusy=true; $('betGo').disabled=true;
+  let st; try{ st=await ServerStore.aiStart({difficulty:curKey, mode:'bet', bet:amount, tier:betTier}); } finally { betBusy=false; }   // v179 서버가 배팅금을 빼고 특성을 뽑는다
+  updateWallet();
+  if(!st.ok){ warn(st.error||'배팅을 시작하지 못했어요.'); refreshBetUI(); return; }
+  const roll=st.roll||{mods:{}, list:[]};                                     // v163 특성을 먼저 뽑아 보여 준다 (배팅금은 이미 걸림 → 취소 없이 대전 시작만)
   if(roll.list.length) await showBetRoll(roll, betTier);
-  startGame(curKey, {mode:'bet', bet:amount, tier:betTier, roll});
+  startGame(curKey, {mode:'bet', bet:amount, tier:betTier, roll, ticket:st.id});
 }
 
 function startGame(key, opts={}){
@@ -2675,9 +2685,15 @@ function startGame(key, opts={}){
   if(!opts.preloaded){ Preload.ensure().then(()=>startGame(key, {...opts, preloaded:true})); return; }   // v138 그림을 전부 받은 뒤 시작
   if(key==='hard' && !opts.modelReady){ HardAI.ensure().then(()=>startGame(key, {...opts, modelReady:true})); return; }   // v177 상급: 학습 모델을 먼저 불러온다
   const mode=opts.mode||'normal', sv=Economy.get();
+  if(!opts.ticket){                                                     // v179 서버에서 판 번호를 받는다 (보상 풀도 서버 값)
+    if(mode==='bet'){ openBetScreen(); return; }
+    if(startGame.busy) return; startGame.busy=true;                     // 두 번 눌러도 판 번호는 하나만
+    ServerStore.aiStart({difficulty:key, mode:'normal'}).then(st=>{ startGame.busy=false; updateWallet(); if(st.ok) startGame(key, {...opts, ticket:st.id, pool:st.pool}); else warn(st.error||'대전을 시작하지 못했어요.'); });
+    return;
+  }
   const tier = mode==='bet' ? (opts.tier||ECON.BET_DEFAULT) : 0;
-  const roll = mode==='bet' ? (opts.roll || rollCheats(tier, Math.random, cheatTable(key==='hard'?'hard':''))) : {mods:{}, list:[]};   // v163 배팅 화면에서 미리 뽑아 보여 준 특성
-  game={key, mode, bet:mode==='bet'?(opts.bet||0):0, tier, cheats:roll.list, pool:Economy.poolNow(sv), settled:false, result:null};
+  const roll = mode==='bet' ? (opts.roll || {mods:{}, list:[]}) : {mods:{}, list:[]};   // v163 배팅 화면에서 미리 뽑아 보여 준 특성 (v179 서버가 뽑음)
+  game={key, mode, ticket:opts.ticket, bet:mode==='bet'?(opts.bet||0):0, tier, cheats:roll.list, pool:opts.pool!=null?opts.pool:Economy.poolNow(sv), settled:false, result:null};
   QStats.start(); setTimeout(aiGreet, 0);   // v132
   Bot=d.bot;
   game.deckNames=DeckBook.get();                 // 이번 판에 쓰는 내 덱(편집한 덱)
@@ -2725,9 +2741,9 @@ const isDev = () => !!ServerStore.isAdmin;
 // 난이도 등급: 치트가 없으면 AI 종류(중급/상급), 치트가 있으면 개수만큼 오른다 (롤 등급처럼)
 //   1 브론즈 · 2 실버 · 3 골드 · 4 플래티넘 · 5 에메랄드 · 6 다이아 · 7 마스터 · 8 그랜드마스터 · 9개 이상 챌린저
 // 보상(골드)은 아래 표에서만 고친다. 보스 설정에서 보스마다 직접 정할 수도 있다 (0 = 이 표 값).
-const BOSS_RANKS=[['mid','중급','#9aa3b8',50],['high','상급','#c9c1ee',100],['bronze','브론즈','#c98a56',150],['silver','실버','#c4ccd6',250],['gold','골드','#e6bd3c',400],
-  ['plat','플래티넘','#4fd1c0',600],['emerald','에메랄드','#3ecf74',900],['diamond','다이아몬드','#6fb0ff',1300],['master','마스터','#c071ff',1800],['gm','그랜드마스터','#ff6e6e',2500],['challenger','챌린저','#ffd44d',4000]];
-const BOSS_REPEAT_RATIO=0.1, FINAL_REPEAT_GOLD=100;   // v123 챕터의 마지막 단계(영남대 4학년)는 재클리어 때 100골드 고정
+const BOSS_RANKS=[['mid','중급','#9aa3b8'],['high','상급','#c9c1ee'],['bronze','브론즈','#c98a56'],['silver','실버','#c4ccd6'],['gold','골드','#e6bd3c'],
+  ['plat','플래티넘','#4fd1c0'],['emerald','에메랄드','#3ecf74'],['diamond','다이아몬드','#6fb0ff'],['master','마스터','#c071ff'],['gm','그랜드마스터','#ff6e6e'],['challenger','챌린저','#ffd44d']].map(r=>[...r, ADV_RANK_GOLD[r[0]]]);   // v179 골드 표는 adventure.js 의 ADV_RANK_GOLD (서버도 같은 표로 준다)
+const BOSS_REPEAT_RATIO=ADV_REPEAT_RATIO, FINAL_REPEAT_GOLD=ADV_FINAL_REPEAT_GOLD;   // v123 챕터의 마지막 단계(영남대 4학년)는 재클리어 때 100골드 고정
 const isFinalStage=b=>!!(b && b.chapter && !advChapterBosses(BossBook.get(), b.chapter).some(x=>x.stage>b.stage));
 const bossRepeatGold=b=> isFinalStage(b) ? FINAL_REPEAT_GOLD : Math.max(1,Math.round(bossReward(b)*BOSS_REPEAT_RATIO));
 //      // 이미 깬 보스를 다시 이기면 보상의 이 비율만 (반복 노가다 방지)
@@ -2759,7 +2775,7 @@ const BossBook = (() => {
 })();
 const AdventureBook = {                              // 보스 첫 클리어 기록 (서버, 내 계정에 저장)
   has(id){ return ServerStore.hasCleared(id); },
-  clear(id){ ServerStore.markCleared(id); },
+  clear(id, ticket){ return ServerStore.clearBoss(id, ticket); },   // v179 판 번호와 함께 → 서버가 보상 골드를 준다
 };
 // ---- v117 보상 묶음 고르기 창 (3묶음 중 하나) ----
 let offerShowing=null;
@@ -3149,8 +3165,10 @@ async function startBoss(idx, opts={}){
   if(!opts.briefed && !(await showBossBriefing(boss))) return;          // v163 도전 전 브리핑 (보스 특성 · 영웅 능력 · 보상). 돌아가기면 그만둔다
   await Preload.ensure();                                          // v138 보스 초상화·카드 그림을 전부 받은 뒤 시작
   const r=await resolveBossBot(boss);
+  let ticket=null;
+  if(!opts.devTest){ const st=await ServerStore.aiStart({mode:'adventure', bossId:boss.id}); updateWallet(); if(!st.ok){ warn(st.error||'모험을 시작하지 못했어요.'); return; } ticket=st.id; }   // v179 판 번호
   const d=DIFFICULTY.normal2;
-  game={key:'adventure', mode:'adventure', boss, bossIdx:idx, devTest:!!opts.devTest, devFromAdv:!!opts.fromAdv, bet:0, tier:0, cheats:[], pool:0, settled:false, result:null, deckNames:boss.chapter?(runOf(boss.chapter)?runOf(boss.chapter).deck.slice():AdvDeckBook.get()):DeckBook.get()};   // v117: 도장깨기 챕터(영남대 입학)만 모험 덱, 자유 보스전은 일반 덱 (모험 전용 카드는 챕터에서만)
+  game={key:'adventure', mode:'adventure', boss, bossIdx:idx, ticket, devTest:!!opts.devTest, devFromAdv:!!opts.fromAdv, bet:0, tier:0, cheats:[], pool:0, settled:false, result:null, deckNames:boss.chapter?(runOf(boss.chapter)?runOf(boss.chapter).deck.slice():AdvDeckBook.get()):DeckBook.get()};   // v117: 도장깨기 챕터(영남대 입학)만 모험 덱, 자유 보스전은 일반 덱 (모험 전용 카드는 챕터에서만)
   Bot=r.bot;
   Host.startBoss(boss, game.deckNames, !!(boss.chapter && runOf(boss.chapter)));
   game.snBonus = (window.SuneungFx && SuneungFx.isSuneung(boss)) ? SuneungFx.applyStartBonus(Host.state) : null;   // v167 컷신 선택(컨디션) → 시작 카드 · 보스 방어도

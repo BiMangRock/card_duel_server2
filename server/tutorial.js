@@ -9,7 +9,7 @@ const crypto = require('crypto');
 const express = require('express');
 const db = require('./db');
 const { requireAuth } = require('./auth');
-const { ensureWallet, walletOut } = require('./wallet');
+const { ensureWallet, walletOut, ledger } = require('./wallet');
 const { ensureCollection, collectionOf, CARD_POOL } = require('./collection');
 const { PROGRESS, craftableCard } = require(path.join(__dirname, '..', 'public', 'js', 'progress.js'));
 
@@ -84,6 +84,7 @@ router.post('/tutorial/claim', (req, res) => {
       if (b.rev !== w.rev) { db.exec('ROLLBACK'); return res.status(409).json({ error: '다른 기기에서 먼저 저장되었어요. 새로고침해 주세요.', wallet: walletOut(w) }); }
       const upd = db.prepare('UPDATE wallets SET gold=gold+?, rev=rev+1, updated_at=? WHERE user_id=? AND rev=?').run(t.reward.gold, Date.now(), uid, w.rev);
       if (!upd.changes) throw new Error('wallet changed');
+      ledger(uid, t.reward.gold, 'tutorial', String(b.tutorial));
       reward = { gold: t.reward.gold };
     } else if (t.reward.rarity || t.reward.odds) {
       const owned = collectionOf(uid), c = pickCard(rollRarity(t.reward), owned);

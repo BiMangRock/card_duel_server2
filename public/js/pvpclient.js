@@ -377,7 +377,7 @@ const PvpClient = (() => {
       : `<img src="${IMG}no_reward.webp" alt="보상 없음">`;
     if (r.wallet) ServerStore.adoptWallet(r.wallet);                       // 서버가 이미 지갑에 넣은 골드 → 새 저장 번호로 이어서 쓴다
     updateWallet();
-    if (!r.void && !r.friendly) QStats.finish(!!r.youWon, 'pvp');          // v132 일일 퀘스트 기록 (v136 친구 대전은 빼고)
+    if (!r.void && !r.friendly) QStats.finish(!!r.youWon, 'pvp', [], 'pvp:' + m.matchId);   // v179 판 번호          // v132 일일 퀘스트 기록 (v136 친구 대전은 빼고)
     game.pvpHTML = resultHTML(r);
     el('pvpAgainBtn').style.display = r.friendly ? 'none' : '';
     S.replayId = r.void ? null : m.matchId; el('pvpReplayBtn').style.display = r.void ? 'none' : '';   // v137 방금 판 리플레이

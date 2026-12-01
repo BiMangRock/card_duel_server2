@@ -1,6 +1,7 @@
 // test-shop.js — 5단계 상점 확인: 확률·보장·천장·중복 환급 규칙(시드 난수) + 팩 개봉 API(골드·컬렉션·기록·충돌) (임시 DB 사용)
 process.env.DB_PATH = ':memory:';
 const assert = require('assert');
+const { doneRef, setGold } = require('./test-ticket');   // v179 퀘스트는 끝난 판 번호로만
 const http = require('http');
 const path = require('path');
 const express = require('express');
@@ -136,7 +137,7 @@ const server = http.createServer(app).listen(0, async () => {
 
     // 골드 넉넉히 → 10팩 한 번에. 골드·컬렉션·기록·천장이 정확히 맞아야 함
     let rev = s.data.wallet.rev;
-    r = await A('PUT', '/api/wallet', { gold: 5000, pool: 100, poolDay: s.data.wallet.poolDay, bet: 0, rev }); assert.strictEqual(r.status, 200); rev = r.data.wallet.rev;
+    rev = setGold('alice01', 5000).rev;   // v179 골드는 화면이 못 정한다 → 시험은 DB 로
     const colBefore = (await A('GET', '/api/save')).data.collection;
     r = await A('POST', '/api/shop/open', { count: 10, rev }); assert.strictEqual(r.status, 200); o = r.data;
     assert.strictEqual(o.packs.length, 10); assert.strictEqual(o.spent, 1000);

@@ -6,12 +6,12 @@ const express = require('express');
 const db = require('./db');
 const pvpdb = require('./pvp-db');
 
-const mk = (name, nick) => Number(db.prepare('INSERT INTO users(username,pw_hash,created_at,nickname) VALUES (?,?,?,?)').run(name, 'x', Date.now(), nick || name).lastInsertRowid);
+const mk = (name, nick, bot = 0) => Number(db.prepare('INSERT INTO users(username,pw_hash,created_at,nickname,is_bot) VALUES (?,?,?,?,?)').run(name, 'x', Date.now(), nick || name, bot).lastInsertRowid);   // v179 봇 표시 = is_bot
 let mid = 0;
 const game = (a, b, winner, { ranked = 0, friendly = 0, reason = 'normal' } = {}) => db.prepare('INSERT INTO pvp_matches(match_id,p0,p1,winner,reason,turns,reward,day,started_at,ended_at,ranked,friendly) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
   .run('m' + (++mid), a, b, winner, reason, 10, 0, '2026-12-01', mid, mid, ranked, friendly);
 
-const kim = mk('kim'), lee = mk('lee'), park = mk('park'), bot = mk('aibot01', '봇_졸린두부'), smp = mk('sample3'), old = mk('zz', '봇07_3804');
+const kim = mk('kim'), lee = mk('lee'), park = mk('park'), bot = mk('aibot01', '봇_졸린두부', 1), smp = mk('sample3', null, 1), old = mk('zz', '봇07_3804', 1);
 // kim: 30판 21승 9패 (70%) · lee: 5판 5승 (100%, 판 수 적음) · park: 40판 26승 14패 (65%) · bot: 25판 25승
 for (let i = 0; i < 21; i++) game(kim, smp, kim); for (let i = 0; i < 9; i++) game(kim, smp, smp);
 for (let i = 0; i < 5; i++) game(lee, smp, lee);

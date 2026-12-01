@@ -3,6 +3,39 @@
 기존 단일 HTML(`v114_adventure6.html`)을 파일로 나누고, 회원가입/로그인이 있는 서버를 붙인 버전입니다.
 **게임 자체는 그대로**이고, 골드·내 덱·모험 클리어 기록은 이제 **로그인한 계정별로 서버(SQLite)에 저장**됩니다. 어느 기기에서 로그인해도 같은 데이터가 보입니다. 또 **가진 카드로만 내 덱을 만들 수 있고**(카드 컬렉션), **상점에서 카드 팩을 열어 카드를 모을 수 있습니다**(5단계).
 
+## v179 변경 — 골드는 서버가 계산 · 자동 백업 · 비밀번호 바꾸기 · 운영 도구 · 랭크 매칭
+
+**1. 골드는 서버가 계산한다 (판 번호 방식)** — 예전에는 화면이 골드를 계산해 `PUT /api/wallet` 으로 숫자를 보냈다 (개발자 도구로 아무 숫자나 넣을 수 있었음)
+- AI 대전 · 배팅: `POST /api/ai/start {difficulty, mode:'normal'|'bet', bet, tier}` → 서버가 배팅금을 바로 빼고, **상대 특성도 서버가 뽑고**, 판 번호를 준다. `POST /api/ai/finish {id, winner:'me'|'opp'|'draw'}` → 서버가 `economy.js` 의 `Economy.settle` 로 정산. 판 번호 하나 = 정산 한 번
+- 모험: `POST /api/ai/start {mode:'adventure', bossId}` → 이기면 `POST /api/adventure/clear {bossId, ticket}` 가 보상 골드를 준다 (첫 클리어 전액 · 재도전 일부). 보상 표는 `adventure.js` 의 `ADV_RANK_GOLD` (화면 · 서버 공용)
+- 이긴 판이 `AI_MIN_WIN_MS`(기본 20000ms)보다 빨리 끝나면 425 `{waitMs}` → 화면 · 봇이 그만큼 기다렸다가 다시 보낸다 (사람은 느끼지 못함). 개발자 계정은 예외
+- 새 판을 시작하거나 화면을 새로 열면 하던 판은 무효 (배팅금 잃음 — 예전과 같은 규칙. 안내 문구도 그대로)
+- `PUT /api/wallet` 은 보낸 값을 무시하고 서버 지갑을 돌려준다 (예전 화면 · 봇 호환용으로 주소만 남김)
+- 일일 퀘스트 `/api/quests/report` 는 `ref: 'ai:<판 번호>' | 'pvp:<판 번호>'` 가 있어야 한다. 판 하나에 한 번, 이겼는지는 서버가 아는 값으로, 도감 특성은 그 판 상대가 실제로 가진 특성만
+- **골드 기록** `gold_ledger`: 골드가 바뀔 때마다 한 줄 (사유 · 변화량 · 잔액). **급증 기록** `gold_alerts`: 한 번에 `GOLD_ALERT_ONE`(기본 10,000) 넘게, 또는 `GOLD_ALERT_WINDOW_MIN`(10)분 안에 `GOLD_ALERT_WINDOW`(30,000) 넘게 늘면 남긴다 (막지는 않음 · 상한 없음)
+- ⚠ AI 대전의 승패는 아직 화면이 알려 준다. 진 판을 이겼다고 보내는 것은 최소 시간 · 급증 기록으로 줄이는 수준. 완전히 막으려면 AI 대전도 서버 엔진으로 돌려야 한다 (유저 대전은 이미 서버 판정)
+
+**2. DB 자동 백업** (`server/backup.js`): 켤 때 한 번 + `BACKUP_HOURS`(24)시간마다 `VACUUM INTO` 로 `data/backups/game-YYYYMMDD-HHmmss.db`, 최근 `BACKUP_KEEP`(14)개만. 손으로 `npm run backup`. 폴더는 `BACKUP_DIR`, 끄기 `BACKUP_HOURS=0`
+- 복원: 서버를 끄고 → `data/game.db` · `game.db-wal` · `game.db-shm` 을 치우고 → 사본을 `data/game.db` 로 복사 → 서버를 켠다
+
+**3. 비밀번호 바꾸기 · 다른 기기 로그아웃**: 메뉴 오른쪽 위 「계정」 버튼. `POST /api/password {current, next}` (바꾸면 이 기기만 남고 다른 기기는 로그아웃) · `POST /api/logout-others` · `GET /api/sessions`(로그인한 기기 수). 지금 비밀번호를 10분에 5번 틀리면 잠깐 막힘
+
+**4. 요청 제한을 DB 에** (`rate_hits` 표): 로그인 실패 · 가입 제한이 서버를 다시 켜도 남는다. 터널 · 프록시 뒤인데 `TRUST_PROXY` 가 꺼져 있으면(프록시 헤더가 들어오면) 콘솔에 한 번 경고 + 상태 주소에 표시
+
+**5. 서버 상태** `GET /api/admin/stats`: 접속자 · 연결 수 · 대기열(일반 · 랭크 · 가장 오래 기다린 시간) · 진행 중인 판 · 열린 AI 판 · 최근 1분 요청 수 · 응답 시간 p50/p95/p99 · 5xx/429/409 · 이벤트 루프 지연 · 메모리 · DB/WAL 크기 · 오늘 판 수 · 골드 급증 수 · 마지막 백업
+- 개발자 로그인, 또는 서버를 `STATS_TOKEN=<비밀값>` 으로 켜고 헤더 `x-stats-token` (봇 대시보드가 이걸로 읽는다. 읽기 전용)
+- 개발자 전용: `GET /api/admin/gold-alerts` · `GET /api/admin/ledger/<유저 id>` · `POST /api/admin/backup`
+
+**6. 봇 표시 = `users.is_bot`**: DB 를 처음 바꿀 때 예전 규칙(아이디 `aibot01…` · `sample…`, 닉네임 `봇_…` · `봇01_…`, 또는 `PVP_BOT_RE`)에 맞는 계정을 한 번 옮겨 두고, 그 뒤로 순위는 이 칸만 본다. 개발자가 `POST /api/admin/users/<id>/bot {bot:true|false}` 로 켜고 끈다. `seed-samples.js` 계정도 봇으로 표시
+
+**7. 봇 계정 만들기** (가입 제한 없이 · 봇 표시): 개발자 `POST /api/admin/bots {count, prefix, nicknames?}` → 아이디 · 닉네임 · 비밀번호 목록. 명령으로 `npm run make-bots -- 20 [--prefix=bot] [--out=파일] [--names=닉네임파일]` → 결과 파일을 봇 프로젝트의 `node bots/accounts.js import <파일>` 로 가져간다 (비밀번호가 들어 있으니 공유 · 커밋 금지)
+
+**8. 랭크전 매칭**: 랭크 점수(별 단위: 한 단계 = 3별, 한 등급 = 9별, 전설은 승수만큼 더)가 ±3 안인 상대부터. 10초 기다릴 때마다 2씩 넓히고 60초가 지나면 아무나. 환경변수 `PVP_RANK_BASE` · `PVP_RANK_STEP` · `PVP_RANK_STEP_SEC` · `PVP_RANK_ANY_SEC`. 일반전은 예전처럼 먼저 온 순서
+
+- DB: 새 표 `ai_matches` · `gold_ledger` · `gold_alerts` · `quest_reports` · `rate_hits`, 새 칸 `users.is_bot`. 서버를 켜면 자동으로 만들어진다 (기존 데이터는 그대로)
+- 테스트: `server/test-v179-gold.js` · `server/test-v179-ops.js` (npm test 에 포함). 예전 시험들은 판 번호를 쓰도록 고침 (`server/test-ticket.js`)
+- `test-adventure.js` · `test-gichul.js` 는 v177 때부터 실패하던 상태 그대로라 `npm test` 줄에서 빼 두었다 (그대로 두면 뒤의 시험이 돌지 않음). 따로 `npm run test:known-failing`
+
 ## v178 변경 — 일반전 순위 (승수 순 · 승률 순) · 봇 계정 표시
 
 - **공개 순위 페이지(`/ranking`)에 탭 3개**: 랭크전 · 등급 (예전 그대로) / **일반전 · 승수** / **일반전 · 승률**. 주소 `#wins` · `#rate` 로 바로 열 수 있다

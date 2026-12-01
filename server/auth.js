@@ -1,7 +1,8 @@
 // auth.js — 회원가입 / 로그인 / 로그아웃 / 내 정보
 //  - 비밀번호: Node 내장 crypto.scrypt 로 해시 (외부 라이브러리 불필요), 비교는 timingSafeEqual
 //  - 세션: 랜덤 토큰을 httpOnly 쿠키로 주고, DB에는 토큰의 sha256 만 저장
-//  - 무차별 대입 방지: IP / 아이디 단위 실패 횟수 제한 (메모리, 서버 재시작 시 초기화)
+//  - 무차별 대입 방지: IP / 아이디 단위 실패 횟수 제한 (v179 DB 의 rate_hits 에 남겨서 서버를 다시 켜도 유지)
+//  - v179 비밀번호 바꾸기 (다른 기기 모두 로그아웃) · 다른 기기 모두 로그아웃
 const crypto = require('crypto');
 const express = require('express');
 const db = require('./db');
@@ -77,23 +78,37 @@ function purgeExpiredSessions() {
   db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
 }
 
-// ---------- 시도 횟수 제한 ----------
-function makeLimiter(max, windowMs) {
-  const hits = new Map();   // key -> [timestamps]
+// ---------- 시도 횟수 제한 (v179 DB 저장) ----------
+//  bucket(종류) + key(IP·아이디) 마다 시각을 한 줄씩 남기고, windowMs 안의 줄 수로 막는다
+function makeLimiter(bucket, max, windowMs) {
+  const count = db.prepare('SELECT COUNT(*) AS n FROM rate_hits WHERE bucket=? AND key=? AND ts>?');
+  const ins = db.prepare('INSERT INTO rate_hits(bucket,key,ts) VALUES (?,?,?)');
+  const del = db.prepare('DELETE FROM rate_hits WHERE bucket=? AND key=?');
+  const old = db.prepare('DELETE FROM rate_hits WHERE bucket=? AND ts<=?');
   return {
-    blocked(key) {
-      const now = Date.now(), a = (hits.get(key) || []).filter(t => now - t < windowMs);
-      hits.set(key, a); return a.length >= max;
-    },
-    add(key) { const a = hits.get(key) || []; a.push(Date.now()); hits.set(key, a); },
-    clear(key) { hits.delete(key); },
-    sweep() { const now = Date.now(); for (const [k, a] of hits) { const f = a.filter(t => now - t < windowMs); f.length ? hits.set(k, f) : hits.delete(k); } },
+    blocked(key) { return count.get(bucket, String(key), Date.now() - windowMs).n >= max; },
+    add(key) { ins.run(bucket, String(key), Date.now()); },
+    clear(key) { del.run(bucket, String(key)); },
+    sweep() { old.run(bucket, Date.now() - windowMs); },
   };
 }
-const loginFailIp   = makeLimiter(30, 10 * 60 * 1000);   // IP당 10분에 30번 실패까지
-const loginFailUser = makeLimiter(8,  10 * 60 * 1000);   // 아이디당 10분에 8번 실패까지
-const signupByIp    = makeLimiter(10, 60 * 60 * 1000);   // IP당 1시간에 가입 10번까지
-setInterval(() => { loginFailIp.sweep(); loginFailUser.sweep(); signupByIp.sweep(); purgeExpiredSessions(); }, 10 * 60 * 1000).unref();
+const loginFailIp   = makeLimiter('login_ip', 30, 10 * 60 * 1000);   // IP당 10분에 30번 실패까지
+const loginFailUser = makeLimiter('login_user', 8, 10 * 60 * 1000);  // 아이디당 10분에 8번 실패까지
+const signupByIp    = makeLimiter('signup_ip', 10, 60 * 60 * 1000);  // IP당 1시간에 가입 10번까지
+const pwFailUser    = makeLimiter('pw_user', 5, 10 * 60 * 1000);     // 비밀번호 바꾸기: 계정당 10분에 지금 비밀번호 5번 틀리기까지
+setInterval(() => { loginFailIp.sweep(); loginFailUser.sweep(); signupByIp.sweep(); pwFailUser.sweep(); purgeExpiredSessions(); }, 10 * 60 * 1000).unref();
+
+// v179 터널 · 프록시 뒤인데 TRUST_PROXY 가 없으면 모든 사람이 프록시 IP 하나로 보여 가입 · 로그인 제한을 같이 받는다 → 한 번 경고
+let proxyWarned = false;
+function proxyCheck(req, res, next) {
+  if (!proxyWarned && req.headers['x-forwarded-for'] && !req.app.get('trust proxy')) {
+    proxyWarned = true;
+    console.warn('⚠ [server] X-Forwarded-For 헤더가 들어왔는데 TRUST_PROXY 가 꺼져 있어요. 터널 · 프록시 뒤라면 TRUST_PROXY=1 로 켜 주세요.'
+      + ' (꺼져 있으면 모든 사람이 같은 IP 로 보여 가입 · 로그인 제한을 같이 받아요)');
+  }
+  next();
+}
+const proxyWarning = () => proxyWarned;
 
 // ---------- 라우터 ----------
 const router = express.Router();
@@ -165,6 +180,42 @@ router.post('/logout', (req, res) => {
   res.json({ ok: true });
 });
 
+// v179 비밀번호 바꾸기 {current, next} → 이 기기만 남기고 다른 기기 세션은 모두 지운다
+router.post('/password', async (req, res, next) => {
+  try {
+    const user = getSessionUser(req);
+    if (!user) return res.status(401).json({ error: '로그인이 필요해요.' });
+    const { current, next: pw } = req.body || {};
+    if (typeof current !== 'string' || typeof pw !== 'string' || current.length > 200) return res.status(400).json({ error: '지금 비밀번호와 새 비밀번호를 입력해 주세요.' });
+    if (pwFailUser.blocked(user.id)) return res.status(429).json({ error: '비밀번호를 너무 많이 틀렸어요. 10분 뒤에 다시 해 주세요.' });
+    const row = db.prepare('SELECT pw_hash FROM users WHERE id=?').get(user.id);
+    if (!row || !(await verifyPassword(current, row.pw_hash))) { pwFailUser.add(user.id); return res.status(400).json({ error: '지금 비밀번호가 올바르지 않아요.' }); }
+    const bad = validateCredentials(user.username, pw);
+    if (bad) return res.status(400).json({ error: bad });
+    if (pw === current) return res.status(400).json({ error: '새 비밀번호를 지금과 다르게 정해 주세요.' });
+    const hash = await hashPassword(pw);
+    const keep = sha256(parseCookies(req)[COOKIE_NAME] || '');
+    db.prepare('UPDATE users SET pw_hash=? WHERE id=?').run(hash, user.id);
+    const n = db.prepare('DELETE FROM sessions WHERE user_id=? AND token_hash<>?').run(user.id, keep).changes;
+    pwFailUser.clear(user.id);
+    res.json({ ok: true, loggedOut: Number(n) });
+  } catch (e) { next(e); }
+});
+// v179 다른 기기 모두 로그아웃 (이 기기는 그대로)
+router.post('/logout-others', (req, res) => {
+  const user = getSessionUser(req);
+  if (!user) return res.status(401).json({ error: '로그인이 필요해요.' });
+  const keep = sha256(parseCookies(req)[COOKIE_NAME] || '');
+  const n = db.prepare('DELETE FROM sessions WHERE user_id=? AND token_hash<>?').run(user.id, keep).changes;
+  res.json({ ok: true, loggedOut: Number(n) });
+});
+// v179 내 로그인 기기 수 (계정 창에 보여 준다)
+router.get('/sessions', (req, res) => {
+  const user = getSessionUser(req);
+  if (!user) return res.status(401).json({ error: '로그인이 필요해요.' });
+  res.json({ count: db.prepare('SELECT COUNT(*) AS n FROM sessions WHERE user_id=? AND expires_at>?').get(user.id, Date.now()).n });
+});
+
 router.get('/me', (req, res) => {
   const user = getSessionUser(req);
   if (!user) return res.status(401).json({ error: '로그인이 필요해요.' });
@@ -185,4 +236,4 @@ function requireAdmin(req, res, next) {
   });
 }
 
-module.exports = { router, requireAuth, requireAdmin, getSessionUser, validateCredentials, hashPassword, verifyPassword };
+module.exports = { router, requireAuth, requireAdmin, getSessionUser, validateCredentials, hashPassword, verifyPassword, proxyCheck, proxyWarning, USERNAME_RE };

@@ -21,10 +21,11 @@ if (!Number.isInteger(GOLD) || GOLD < 0) { console.error('골드는 0 이상 정
     const name = 'sample' + i;
     let u = db.prepare('SELECT id FROM users WHERE username=?').get(name);
     if (!u) {
-      const id = db.prepare('INSERT INTO users(username,pw_hash,created_at) VALUES (?,?,?)').run(name, pwHash, Date.now()).lastInsertRowid;
+      const id = db.prepare('INSERT INTO users(username,pw_hash,created_at,is_bot) VALUES (?,?,?,1)').run(name, pwHash, Date.now()).lastInsertRowid;
       u = { id: Number(id) }; created++;
       ensureWallet(u.id); db.prepare('UPDATE wallets SET gold=? WHERE user_id=?').run(GOLD, u.id);
     }
+    db.prepare('UPDATE users SET is_bot=1 WHERE id=?').run(u.id);   // v179 부하 시험 계정 = 봇 표시
     ensureCollection(u.id);
     db.exec('BEGIN');
     for (const c of CARD_POOL) ensureAtLeast(u.id, c.name, 2);

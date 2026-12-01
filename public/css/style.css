@@ -1234,6 +1234,17 @@ body.mt-on #mtCoach{display:flex;}
 #nickGate .ng-warn{color:#e0b44c;}
 #nickGate .ng-err{color:#ff8f84; min-height:1.1rem;}
 #nickGate .end-turn{width:100%; padding:.6rem; font-size:.95rem;}
+/* v179 계정 창 (비밀번호 바꾸기 · 다른 기기 로그아웃) — 닉네임 창과 같은 모양 */
+#acctGate{position:fixed; inset:0; z-index:99995; display:flex; align-items:center; justify-content:center; padding:1rem; background:rgba(8,6,16,.82);}
+#acctGate .ng-panel{width:min(24rem, 100%); padding:1.2rem 1.2rem 1rem; border:1px solid var(--gold); border-radius:12px; background:linear-gradient(180deg,#241f38,#181428); color:var(--parch); box-shadow:0 10px 40px #000c;}
+#acctGate h3{margin:0 0 .6rem; color:var(--gold); text-align:center;}
+#acctGate h4{margin:.9rem 0 .3rem; color:var(--gold); font-size:.9rem;}
+#acctGate p{font-size:.84rem; color:var(--parch-d); margin:.4rem 0;}
+#acctGate input{width:100%; box-sizing:border-box; padding:.55rem .7rem; font-size:.95rem; border-radius:8px; border:1px solid var(--gold-d); background:#100e1a; color:var(--parch); margin:.25rem 0;}
+#acctGate .ng-err{color:#ff8f84; min-height:1.1rem;}
+#acctGate .ng-ok{color:#8fe39a; min-height:1.1rem;}
+#acctGate .end-turn{width:100%; padding:.55rem; font-size:.92rem; margin-top:.2rem;}
+#acctGate .ac-close{display:block; margin:.8rem auto 0; background:none; border:0; color:var(--parch-d); cursor:pointer; font-size:.85rem;}
 #frNickForm[hidden]{display:none;}
 #chatPanel .cp-more[hidden]{display:none;}
 

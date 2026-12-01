@@ -1,6 +1,7 @@
 // test-saves.js — 3단계 저장 API 확인: 계정별 분리 · 값 검증 · 충돌 감지 (임시 DB 사용)
 process.env.DB_PATH = ':memory:';
 const assert = require('assert');
+const { advTicket } = require('./test-ticket');   // v179 모험 판 번호
 const Col = require(require('path').join(__dirname, '..', 'public', 'js', 'collection.js'));
 const http = require('http');
 const path = require('path');
@@ -41,16 +42,10 @@ const server = http.createServer(app).listen(0, async () => {
     assert.strictEqual(r.data.wallet.gold, 100, '새 계정은 시작 골드 100'); assert.strictEqual(r.data.deck, null); assert.deepStrictEqual(r.data.adventure.cleared, {});
     const rev0 = r.data.wallet.rev;
 
-    // 골드 저장
-    r = await A('PUT', '/api/wallet', { gold: 250, pool: 105, poolDay: '2026-10-31', bet: 0, rev: rev0 }); assert.strictEqual(r.status, 200); assert.strictEqual(r.data.wallet.gold, 250);
-    const rev1 = r.data.wallet.rev; assert.strictEqual(rev1, rev0 + 1, '저장할 때마다 rev 증가');
-    // 이상한 값은 보정 (음수 골드 → 0, 풀 상한 300)
-    r = await A('PUT', '/api/wallet', { gold: -50, pool: 99999, poolDay: 'x', bet: 5, rev: rev1 }); assert.strictEqual(r.status, 200);
-    assert.strictEqual(r.data.wallet.gold, 0); assert.strictEqual(r.data.wallet.pool, 300);
-    // 오래된 rev → 충돌
-    r = await A('PUT', '/api/wallet', { gold: 999, pool: 100, poolDay: '2026-10-31', bet: 0, rev: rev0 }); assert.strictEqual(r.status, 409, '낡은 rev 는 409');
-    assert.strictEqual(r.data.wallet.gold, 0, '충돌 시 서버 값을 돌려줌');
-    r = await A('PUT', '/api/wallet', { gold: 5 }); assert.strictEqual(r.status, 400, 'rev 없으면 400');
+    // 골드 저장 — v179 PUT /wallet 은 보낸 값을 무시하고 서버 지갑을 돌려준다 (골드는 서버가 계산)
+    r = await A('PUT', '/api/wallet', { gold: 250, pool: 105, poolDay: '2026-10-31', bet: 0, rev: rev0 }); assert.strictEqual(r.status, 200); assert.strictEqual(r.data.wallet.gold, 100, '보낸 골드 무시');
+    assert.strictEqual(r.data.ignored, true); assert.strictEqual(r.data.wallet.rev, rev0, 'rev 그대로');
+    r = await A('PUT', '/api/wallet', { gold: 999999 }); assert.strictEqual(r.status, 200); assert.strictEqual(r.data.wallet.gold, 100, '골드를 마음대로 못 바꿈');
 
     // 덱
     r = await A('PUT', '/api/deck', { deck: deck.slice(1) }); assert.strictEqual(r.status, 400, '29장은 거부');
@@ -78,14 +73,19 @@ const server = http.createServer(app).listen(0, async () => {
     const again = await A('GET', '/api/save'); assert.strictEqual(again.data.collection[LEGEND], 1, '스타터는 한 번만 지급 (다시 받지 않음)');
 
     // 모험 기록
-    r = await A('POST', '/api/adventure/clear', { bossId: 'boss1' }); assert.strictEqual(r.status, 200);
-    r = await A('POST', '/api/adventure/clear', { bossId: 'boss1' }); assert.strictEqual(r.status, 200, '중복 기록도 에러 아님');
-    r = await A('POST', '/api/adventure/clear', { bossId: '../x; drop' }); assert.strictEqual(r.status, 400, '이상한 보스 번호 거부');
+    r = await A('POST', '/api/adventure/clear', { bossId: 'boss1', ticket: advTicket('alice01', 'boss1') }); assert.strictEqual(r.status, 200);
+    const g1 = r.data.gold; assert.ok(g1 > 0 && r.data.first, 'v179 첫 클리어 골드는 서버가 준다'); assert.strictEqual(r.data.wallet.gold, 100 + g1);
+    { const t = advTicket('alice01', 'boss1'); r = await A('POST', '/api/adventure/clear', { bossId: 'boss1', ticket: t }); assert.strictEqual(r.status, 200, '중복 기록도 에러 아님');
+      const g2 = r.data.gold; assert.ok(g2 > 0 && g2 < g1, '재도전은 일부'); assert.strictEqual(r.data.wallet.gold, 100 + g1 + g2);
+      r = await A('POST', '/api/adventure/clear', { bossId: 'boss1', ticket: t }); assert.strictEqual(r.status, 409, 'v179 판 번호 하나에 한 번');
+      r = await A('POST', '/api/adventure/clear', { bossId: 'boss1' }); assert.strictEqual(r.status, 400, 'v179 판 번호 없으면 거부'); }
+    const goldNow = 100 + (await A('GET', '/api/save')).data.wallet.gold - 100;
+    r = await A('POST', '/api/adventure/clear', { bossId: '../x; drop', ticket: advTicket('alice01', '../x; drop') }); assert.strictEqual(r.status, 400, '이상한 보스 번호 거부');
 
     // 다시 불러오기 (새 로그인) — 저장된 값 그대로
     r = await A2('POST', '/api/login', { username: 'alice01', nickname: 'alice01', password: 'password123' }); assert.strictEqual(r.status, 200);
     r = await A2('GET', '/api/save');
-    assert.strictEqual(r.data.wallet.gold, 0); assert.deepStrictEqual(r.data.deck, deck); assert.ok(r.data.adventure.cleared.boss1, '보스1 클리어 유지');
+    assert.strictEqual(r.data.wallet.gold, goldNow); assert.deepStrictEqual(r.data.deck, deck); assert.ok(r.data.adventure.cleared.boss1, '보스1 클리어 유지');
 
     // 계정 분리: bob 은 alice 의 데이터를 못 본다
     r = await B('GET', '/api/save');

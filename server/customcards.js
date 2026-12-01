@@ -9,7 +9,7 @@ const path = require('path');
 const express = require('express');
 const db = require('./db');
 const { requireAuth, requireAdmin } = require('./auth');
-const { ensureWallet, walletOut } = require('./wallet');
+const { ensureWallet, walletOut, ledger } = require('./wallet');
 const { ensureCollection, ensureAtLeast, collectionOf } = require('./collection');
 const JS = path.join(__dirname, '..', 'public', 'js');
 const E = require(path.join(JS, 'engine.js'));
@@ -224,7 +224,7 @@ router.post('/customcards', requireAuth, (req, res) => {
   try {
     const w = db.prepare('SELECT gold, rev FROM wallets WHERE user_id=?').get(uid);
     if (w.gold < price) { db.exec('ROLLBACK'); return res.status(400).json({ error: `골드가 부족해요. (${price}골드 필요)` }); }
-    db.prepare('UPDATE wallets SET gold=gold-?, rev=rev+1, updated_at=? WHERE user_id=?').run(price, Date.now(), uid);
+    db.prepare('UPDATE wallets SET gold=gold-?, rev=rev+1, updated_at=? WHERE user_id=?').run(price, Date.now(), uid); ledger(uid, -price, 'custom_card');
     const input = { name: built.card.name, cost: built.card.cost, atk: built.card.atk, hp: built.card.hp, selections: (b.selections || []).map(s => ({ id: s.id, params: s.params || {}, ...(s.token ? { token: s.token } : {}) })) };
     const info = db.prepare(`INSERT INTO custom_cards(user_id,name,status,input_json,card_json,lines_json,budget_json,warns_json,check_json,image,image_type,created_at)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(uid, built.card.name, 'made', JSON.stringify(input), JSON.stringify(built.card), JSON.stringify(built.lines),
@@ -285,7 +285,7 @@ router.put('/customcards/:id', requireAuth, (req, res) => {
   try {
     const w = db.prepare('SELECT gold FROM wallets WHERE user_id=?').get(uid);
     if (w.gold < price) { db.exec('ROLLBACK'); return res.status(400).json({ error: `골드가 부족해요. (${price}골드 필요)` }); }
-    db.prepare('UPDATE wallets SET gold=gold-?, rev=rev+1, updated_at=? WHERE user_id=?').run(price, Date.now(), uid);
+    db.prepare('UPDATE wallets SET gold=gold-?, rev=rev+1, updated_at=? WHERE user_id=?').run(price, Date.now(), uid); ledger(uid, -price, 'custom_card');
     if (!db.prepare('SELECT 1 FROM custom_card_versions WHERE card_id=?').get(row.id)) saveVersion(row.id, null, null);   // 버전 기록이 생기기 전에 만든 카드: 고치기 전 모습을 v1 로 남긴다
     const input = { name: row.name, cost: built.card.cost, atk: built.card.atk, hp: built.card.hp, selections: (b.selections || []).map(x => ({ id: x.id, params: x.params || {}, ...(x.token ? { token: x.token } : {}) })) };
     let cardJ = JSON.stringify(built.card), inputJ = JSON.stringify(input), linesJ = JSON.stringify(built.lines);
@@ -367,6 +367,7 @@ router.post('/customcards/admin/gold', requireAdmin, (req, res) => {
   after = Math.max(0, Math.min(10000000, Math.round(after)));
   db.prepare('UPDATE wallets SET gold=?, rev=rev+1, updated_at=? WHERE user_id=?').run(after, Date.now(), uid);
   db.prepare('INSERT INTO gold_log(admin_id,user_id,before,after,at) VALUES (?,?,?,?,?)').run(req.user.id, uid, before, after, Date.now());
+  ledger(uid, after - before, 'admin', 'by:' + req.user.id);
   res.json({ userId: uid, before, after, wallet: walletOut(ensureWallet(uid)) });
 });
 

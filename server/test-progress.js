@@ -1,6 +1,7 @@
 // test-progress.js — v132 카드 제작·분해(가루) · 일일 퀘스트 · 감정 표현 (임시 DB)
 process.env.DB_PATH = ':memory:';
 const assert = require('assert');
+const { doneRef, setGold } = require('./test-ticket');   // v179 퀘스트는 끝난 판 번호로만
 const http = require('http');
 const path = require('path');
 const express = require('express');
@@ -48,12 +49,12 @@ const server = http.createServer(app).listen(0, async () => {
     // 퀘스트: 진행 · 완료 골드
     db.prepare("UPDATE player_progress SET quests_json=?").run(JSON.stringify([{ id: 'play3', prog: 0, done: false }, { id: 'spell10', prog: 0, done: false }, { id: 'win2', prog: 0, done: false }]));
     r = await call('GET', '/api/save'); rev = r.data.wallet.rev; gold = r.data.wallet.gold;
-    r = await call('POST', '/api/quests/report', { rev: rev + 5, stats: { games: 1 } }); assert.strictEqual(r.status, 409, '낡은 rev');
-    r = await call('POST', '/api/quests/report', { rev, stats: { games: 1, wins: 1, spells: 5000 } }); assert.strictEqual(r.status, 200);
+    r = await call('POST', '/api/quests/report', { rev: rev + 5, stats: { games: 1 }, ref: doneRef('crafter1', { won: false }) }); assert.strictEqual(r.status, 409, '낡은 rev');
+    r = await call('POST', '/api/quests/report', { rev, stats: { games: 1, wins: 1, spells: 5000 }, ref: doneRef('crafter1') }); assert.strictEqual(r.status, 200);
     assert.deepStrictEqual(r.data.completed.map(q => q.id), ['spell10'], '주문 10 넘음'); assert.strictEqual(r.data.wallet.gold, gold + 50); rev = r.data.wallet.rev;
-    r = await call('POST', '/api/quests/report', { rev, stats: { games: 1, wins: 1 } }); rev = r.data.wallet.rev;
+    r = await call('POST', '/api/quests/report', { rev, stats: { games: 1, wins: 1 }, ref: doneRef('crafter1') }); rev = r.data.wallet.rev;
     assert.deepStrictEqual(r.data.completed.map(q => q.id), ['win2']);
-    r = await call('POST', '/api/quests/report', { rev, stats: { games: 1 } }); assert.deepStrictEqual(r.data.completed.map(q => q.id), ['play3']); assert.strictEqual(r.data.wallet.gold, gold + 150);
+    r = await call('POST', '/api/quests/report', { rev, stats: { games: 1 }, ref: doneRef('crafter1', { won: false }) }); assert.deepStrictEqual(r.data.completed.map(q => q.id), ['play3']); assert.strictEqual(r.data.wallet.gold, gold + 150);
     // 바꾸기: 끝난 건 못 바꿈, 하루 1번
     r = await call('POST', '/api/quests/reroll', { index: 0 }); assert.strictEqual(r.status, 400);
     db.prepare("UPDATE player_progress SET quests_json=?").run(JSON.stringify([{ id: 'face40', prog: 3, done: false }]));

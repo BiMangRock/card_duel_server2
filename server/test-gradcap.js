@@ -1,6 +1,7 @@
 // test-gradcap.js — v124 학사모 · 졸업 사정회 · 수석 졸업생 발굽 · 학위수여식의 총장님 + 4학년(마지막 단계) 첫 클리어 → 학사모 컬렉션 (임시 DB)
 process.env.DB_PATH = ':memory:';
 const assert = require('assert');
+const { advTicket } = require('./test-ticket');   // v179 모험 판 번호
 const http = require('http');
 const path = require('path');
 const express = require('express');
@@ -76,8 +77,8 @@ const server = http.createServer(app).listen(0, async () => {
     const withCap = deck.slice(0, 28).concat(['학사모', '학사모']);
     r = await user('PUT', '/api/deck', { deck: withCap }); assert.strictEqual(r.status, 400, '깨기 전에는 못 넣음');
     r = await user('POST', '/api/adventure/enroll', { chapter: 'ynu', deck }); assert.strictEqual(r.status, 200);
-    r = await user('POST', '/api/adventure/clear', { bossId: 'y1' }); assert.strictEqual(r.status, 200);
-    r = await user('POST', '/api/adventure/clear', { bossId: 'y4' }); assert.strictEqual(r.status, 200); assert(r.data.graduated, '졸업');
+    r = await user('POST', '/api/adventure/clear', { bossId: 'y1', ticket: advTicket('userx1', 'y1') }); assert.strictEqual(r.status, 200);
+    r = await user('POST', '/api/adventure/clear', { bossId: 'y4', ticket: advTicket('userx1', 'y4') }); assert.strictEqual(r.status, 200); assert(r.data.graduated, '졸업');
     assert.deepStrictEqual(r.data.granted, ['학사모', '학사모']); assert.strictEqual(r.data.collection['학사모'], 2, '컬렉션에 2장');
     r = await user('PUT', '/api/deck', { deck: withCap }); assert.strictEqual(r.status, 200, '일반 덱에 넣을 수 있음');
     r = await user('GET', '/api/save'); assert.deepStrictEqual(r.data.deck, withCap, '불러와도 그대로');

@@ -7,7 +7,7 @@ const crypto = require('crypto');
 const express = require('express');
 const db = require('./db');
 const { requireAuth } = require('./auth');
-const { ensureWallet, walletOut } = require('./wallet');
+const { ensureWallet, walletOut, ledger } = require('./wallet');
 const { ensureCollection, collectionOf, CARD_POOL } = require('./collection');
 const { SHOP, rollPack, shopPityLeft } = require(path.join(__dirname, '..', 'public', 'js', 'shop.js'));
 
@@ -77,6 +77,7 @@ router.post('/shop/open', (req, res) => {
       .run(uid, pity.sinceEpic, pity.sinceLegend, count, count);
     const upd = db.prepare('UPDATE wallets SET gold=gold-?+?, rev=rev+1, updated_at=? WHERE user_id=? AND rev=?').run(cost, refundTotal, Date.now(), uid, w.rev);
     if (!upd.changes) throw new Error('wallet changed during purchase');
+    ledger(uid, -cost, 'shop'); if (refundTotal) ledger(uid, refundTotal, 'shop_refund');
     db.exec('COMMIT');
     res.json({ packs, spent: cost, refund: refundTotal, wallet: walletOut(ensureWallet(uid)), collection: collectionOf(uid), ...infoOf(uid) });
   } catch (e) {

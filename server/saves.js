@@ -1,7 +1,7 @@
 // saves.js — 계정별 저장 API (3단계): 골드(wallet) · 내 덱 · 모험 클리어 기록
 //  - 전부 로그인 필수. 요청은 항상 "내 계정" 기준이라 남의 데이터는 건드릴 수 없다.
 //  - 값 검증은 클라이언트와 같은 코드(economy.js 의 sanitize, engine.js 의 validateDeckList)를 쓴다.
-//  - ⚠ 아직 골드 계산은 클라이언트가 한다 (서버는 형식만 검증). 서버가 직접 판정하는 건 6단계.
+//  - v179 골드는 서버가 계산한다: AI 대전 · 배팅은 aimatch.js(판 번호), 모험 보상은 아래 /adventure/clear. PUT /wallet 은 더 이상 골드를 받지 않는다.
 const path = require('path');
 const express = require('express');
 const db = require('./db');
@@ -10,10 +10,11 @@ const JS = path.join(__dirname, '..', 'public', 'js');
 const { Economy } = require(path.join(JS, 'economy.js'));
 const { validateDeckList, CARD_POOL, CONFIG } = require(path.join(JS, 'engine.js'));
 const { validateDeckOwned, validateDeckScope } = require(path.join(JS, 'collection.js'));
-const { advBlocker, advMakeBundles, advRunNext, advChapterBosses } = require(path.join(JS, 'adventure.js'));
+const { advBlocker, advMakeBundles, advRunNext, advChapterBosses, advBossGold } = require(path.join(JS, 'adventure.js'));
 const crypto = require('crypto');
 const { ensureCollection, collectionOf } = require('./collection');
-const { walletRow, walletOut, ensureWallet } = require('./wallet');
+const { walletRow, walletOut, ensureWallet, ledger } = require('./wallet');
+const aimatch = require('./aimatch');
 const { readBosses, currentBosses } = require('./bosses');
 
 const router = express.Router();
@@ -80,7 +81,9 @@ function grantCards(uid, list) {
 // ---------- 전체 불러오기 (게임 시작할 때 한 번) ----------
 router.get('/save', (req, res) => {
   const uid = req.user.id;
-  const w = ensureWallet(uid);
+  ensureWallet(uid);
+  const forfeitedBet = aimatch.voidOpen(uid);              // v179 화면을 새로 열었다 = 하던 AI 판은 끝남 (배팅금은 시작할 때 이미 빠졌다)
+  const w = walletRow(uid);
   ensureCollection(uid);                                    // 스타터 카드 (처음 한 번만)
   { const adv = CARD_POOL.filter(c => c.scope === 'adventure').map(c => c.name);      // v117: 모험 전용 카드는 입학 중 잠긴 덱에만 있다 → 예전에 컬렉션에 들어간 것은 정리
     if (adv.length) db.prepare(`DELETE FROM collection WHERE user_id=? AND card_name IN (${adv.map(() => '?').join(',')})`).run(uid, ...adv); }
@@ -91,22 +94,14 @@ router.get('/save', (req, res) => {
   const cleared = {};
   for (const r of db.prepare('SELECT boss_id, cleared_at FROM adventure_progress WHERE user_id=?').all(uid)) cleared[r.boss_id] = r.cleared_at;
   res.set('Cache-Control', 'no-store');
-  res.json({ wallet: walletOut(w), deck, advDeck, collection, adventure: { cleared, offers: pendingOffers(uid), runs: runsOf(uid) }, isAdmin: !!req.user.isAdmin, bosses: readBosses() });
+  res.json({ wallet: walletOut(w), forfeitedBet, minWinMs: aimatch.MIN_WIN_MS, deck, advDeck, collection, adventure: { cleared, offers: pendingOffers(uid), runs: runsOf(uid) }, isAdmin: !!req.user.isAdmin, bosses: readBosses() });
 });
 
-// ---------- 골드 저장 ----------
-// 요청: {gold,pool,poolDay,bet, rev}  rev = 클라이언트가 마지막으로 본 번호.
-// 서버의 rev 와 다르면(다른 기기/탭에서 먼저 저장함) 409 로 거부하고 서버의 현재 값을 돌려준다.
+// ---------- 골드 저장 (v179 사용 안 함) ----------
+// 예전 화면 · 봇 호환용으로 주소만 남겨 둔다. 보낸 값은 무시하고 서버의 지갑을 그대로 돌려준다.
+//  골드는 /api/ai/start · /api/ai/finish · /api/adventure/clear · 상점 · 퀘스트 등 서버가 계산하는 곳에서만 바뀐다.
 router.put('/wallet', (req, res) => {
-  const uid = req.user.id, body = req.body || {};
-  if (!Number.isInteger(body.rev)) return res.status(400).json({ error: '잘못된 요청이에요.' });
-  const cur = ensureWallet(uid);
-  if (body.rev !== cur.rev) return res.status(409).json({ error: '다른 기기에서 먼저 저장되었어요. 새로고침해 주세요.', wallet: walletOut(cur) });
-  const w = Economy.sanitize(body, new Date());
-  const upd = db.prepare('UPDATE wallets SET gold=?,pool=?,pool_day=?,bet=?,rev=rev+1,updated_at=? WHERE user_id=? AND rev=?')
-    .run(w.gold, w.pool, w.poolDay, w.bet, Date.now(), uid, cur.rev);
-  if (!upd.changes) return res.status(409).json({ error: '다른 기기에서 먼저 저장되었어요. 새로고침해 주세요.', wallet: walletOut(walletRow(uid)) });
-  res.json({ wallet: walletOut(walletRow(uid)) });
+  res.json({ wallet: walletOut(ensureWallet(req.user.id)), ignored: true });
 });
 
 // ---------- 내 덱 (AI 대전·유저 대전) / 모험 덱 (v117) ----------
@@ -115,13 +110,18 @@ router.put('/adventure/deck', saveDeck('adventure_decks', 'normal'));     // v11
 
 // ---------- 모험 클리어 기록 ----------
 // v117: 챕터(도장깨기) 보스는 이전 단계를 모두 깨야 기록된다. 첫 클리어면 보스의 보상 카드(rewardCards)를 지급한다.
-//  응답: {ok, first, granted:[카드 이름…], collection}
-//  ⚠ 승패 판정은 아직 클라이언트가 한다(골드 보상과 같음). 서버는 순서·중복만 막는다.
+//  요청: {bossId, ticket}  ticket = /api/ai/start {mode:'adventure'} 로 받은 판 번호 (v179)
+//  응답: {ok, first, gold, granted:[카드 이름…], collection, wallet}
+//  v179 골드 보상은 서버가 adventure.js 의 advBossGold 로 계산한다 (첫 클리어 전액 · 재도전 일부). 판 번호 하나에 한 번
+//  ⚠ 승패 판정은 아직 화면이 한다. 서버는 순서 · 중복 · 판 번호 · 최소 시간을 막는다.
 const BOSS_ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
 router.post('/adventure/clear', (req, res) => {
   const uid = req.user.id, id = (req.body || {}).bossId;
   if (typeof id !== 'string' || !BOSS_ID_RE.test(id)) return res.status(400).json({ error: '보스 번호가 올바르지 않아요.' });
   const list = currentBosses(), boss = list.find(b => b.id === id);
+  if (!boss) return res.status(400).json({ error: '없는 보스예요.' });
+  const tk = aimatch.checkAdventureTicket(req.user, (req.body || {}).ticket, id);
+  if (!tk.ticket) return res.status(tk.status).json({ error: tk.error, waitMs: tk.waitMs });
   let run = null;
   if (boss && boss.chapter) {                                                         // v117 챕터 보스: 입학 중이고, 이번 입학의 다음 단계여야 한다
     run = runOut(runRow(uid, boss.chapter));
@@ -129,7 +129,7 @@ router.post('/adventure/clear', (req, res) => {
     const next = advRunNext(list, boss.chapter, run);
     if (!next || next.id !== id) return res.status(400).json({ error: next ? `지금은 ${next.name} 차례예요.` : '이미 모든 단계를 깼어요.' });
   }
-  ensureCollection(uid);
+  ensureCollection(uid); ensureWallet(uid);
   let granted = [], offer = null, graduated = false;
   db.exec('BEGIN');
   try {
@@ -148,13 +148,17 @@ router.post('/adventure/clear', (req, res) => {
                   ON CONFLICT(user_id,boss_id) DO UPDATE SET bundles_json=excluded.bundles_json, created_at=excluded.created_at, picked_index=NULL, picked_at=NULL`).run(uid, id, JSON.stringify(bundles), Date.now());
       offer = { bossId: id, bossName: boss.name, bundles };
     }
+    const gold = advBossGold(boss, list, !!ins.changes);                              // v179 서버가 주는 모험 보상
+    db.prepare('UPDATE wallets SET gold=gold+?, rev=rev+1, updated_at=? WHERE user_id=?').run(gold, Date.now(), uid);
+    ledger(uid, gold, 'adventure', tk.ticket.id);
+    aimatch.closeTicket(tk.ticket.id, 'me', gold);
     if (run) {
       run.cleared.push(id);
       if (!advRunNext(list, boss.chapter, run)) { graduated = true; db.prepare('DELETE FROM adventure_runs WHERE user_id=? AND chapter=?').run(uid, boss.chapter); run = null; }   // 마지막 단계 → 졸업 (덱 잠금 해제)
       else db.prepare('UPDATE adventure_runs SET cleared_json=?, deck_json=? WHERE user_id=? AND chapter=?').run(JSON.stringify(run.cleared), JSON.stringify(run.deck), uid, boss.chapter);
     }
     db.exec('COMMIT');
-    res.json({ ok: true, first: !!ins.changes, granted, offer, graduated, chapter: boss && boss.chapter || null, run, collection: collectionOf(uid) });
+    res.json({ ok: true, first: !!ins.changes, gold: advBossGold(boss, list, !!ins.changes), wallet: walletOut(walletRow(uid)), granted, offer, graduated, chapter: boss && boss.chapter || null, run, collection: collectionOf(uid) });
   } catch (e) { try { db.exec('ROLLBACK'); } catch (_) {} throw e; }
 });
 

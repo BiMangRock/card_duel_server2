@@ -218,4 +218,73 @@ CREATE INDEX IF NOT EXISTS idx_fmsg_pair   ON friend_messages(pair_key, id);
 CREATE INDEX IF NOT EXISTS idx_fmsg_unread ON friend_messages(to_id, read_at);
 `);
 
+// v179 골드는 서버가 계산한다
+//  ai_matches : AI 대전 · 배팅 · 모험 한 판마다 "판 번호". 시작할 때 서버가 배팅금을 빼고, 끝날 때 서버가 보상을 계산한다 (판 번호 하나 = 정산 한 번)
+//  gold_ledger: 골드가 바뀔 때마다 한 줄 (사유 · 변화량 · 바뀐 뒤 잔액). 문의 대응 · 이상 감지용
+//  gold_alerts: 짧은 시간에 골드가 크게 는 기록 (막지는 않고 남기기만 한다)
+//  quest_reports: 퀘스트 기록에 이미 쓴 판 (판 하나로 퀘스트를 여러 번 채우지 못하게)
+db.exec(`
+CREATE TABLE IF NOT EXISTS ai_matches (
+  id          TEXT    PRIMARY KEY,                      -- 무작위 판 번호
+  user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind        TEXT    NOT NULL,                         -- easy | normal | bet | adventure
+  difficulty  TEXT    NOT NULL,                         -- easy | normal | normal2 | hard | adventure
+  boss_id     TEXT,                                     -- 모험 보스 id
+  bet         INTEGER NOT NULL DEFAULT 0,               -- 건 금액 (시작할 때 이미 뺌)
+  payout_pct  INTEGER NOT NULL DEFAULT 0,               -- 배당 %
+  pool        REAL    NOT NULL DEFAULT 0,               -- 시작할 때의 보상 풀 (일반 모드 보상)
+  cheats_json TEXT    NOT NULL DEFAULT '[]',            -- 상대가 받은 특성 id (서버가 뽑음) → 도감 검사
+  status      TEXT    NOT NULL DEFAULT 'open',          -- open | done | void (중간에 끝남 = 배팅 잃음)
+  winner      TEXT,                                     -- me | opp | draw
+  payout      INTEGER NOT NULL DEFAULT 0,               -- 돌려준 골드 (배팅이면 건 금액 포함)
+  started_at  INTEGER NOT NULL,
+  finished_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_ai_matches_user ON ai_matches(user_id, status, started_at);
+CREATE TABLE IF NOT EXISTS gold_ledger (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  at          INTEGER NOT NULL,
+  delta       INTEGER NOT NULL,
+  balance     INTEGER NOT NULL,                         -- 바뀐 뒤 잔액
+  reason      TEXT    NOT NULL,                         -- ai_bet | ai_win | adventure | quest | codex | pvp | shop | craft_card | admin | tutorial …
+  ref         TEXT                                      -- 판 번호 등
+);
+CREATE INDEX IF NOT EXISTS idx_gold_ledger_user ON gold_ledger(user_id, at);
+CREATE TABLE IF NOT EXISTS gold_alerts (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  at          INTEGER NOT NULL,
+  kind        TEXT    NOT NULL,                         -- one (한 번에 크게) | window (짧은 시간에 많이)
+  amount      INTEGER NOT NULL,
+  detail      TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_gold_alerts_at ON gold_alerts(at);
+CREATE TABLE IF NOT EXISTS quest_reports (
+  user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  ref         TEXT    NOT NULL,                         -- ai:<판 번호> | pvp:<판 번호>
+  at          INTEGER NOT NULL,
+  PRIMARY KEY (user_id, ref)
+);
+`);
+
+// v179 요청 제한 기록 (로그인 실패 · 가입). 서버를 다시 켜도 남는다
+db.exec(`
+CREATE TABLE IF NOT EXISTS rate_hits (
+  bucket      TEXT    NOT NULL,                         -- login_ip | login_user | signup_ip | pw_user
+  key         TEXT    NOT NULL,
+  ts          INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_rate_hits ON rate_hits(bucket, key, ts);
+`);
+
+// v179 봇 계정 표시 (예전에는 아이디·닉네임 정규식). 칸을 처음 만들 때 예전 규칙에 맞는 계정을 한 번 옮겨 둔다
+if (!db.prepare('PRAGMA table_info(users)').all().some(c => c.name === 'is_bot')) {
+  db.exec('ALTER TABLE users ADD COLUMN is_bot INTEGER NOT NULL DEFAULT 0');
+  const old = process.env.PVP_BOT_RE ? new RegExp(process.env.PVP_BOT_RE, 'i') : null;
+  const was = (u, n) => old ? old.test(u || '') || old.test(n || '') : /^(aibot|sample)\d+$/i.test(u || '') || /^봇(_|\d)/.test(n || '');
+  const mark = db.prepare('UPDATE users SET is_bot=1 WHERE id=?');
+  for (const r of db.prepare('SELECT id, username, nickname FROM users').all()) if (was(r.username, r.nickname)) mark.run(r.id);
+}
+
 module.exports = db;

@@ -69,12 +69,15 @@ function createPvp(opts = {}) {
     maxSpectators: PVP.MAX_SPECTATORS || 10,   // v136 한 판을 동시에 관전할 수 있는 사람 수
     tickMs: 250,
     introMs: 0,                         // v147 매칭 성공 연출 시간 (멀리건 시간에 더해 준다). 실제 서버는 server/pvp.js 에서 PVP.INTRO_MS 로 켠다
+    // v179 랭크전 매칭: 랭크 점수(별 단위) 차이가 rankBase 이하인 상대부터. rankStepMs 기다릴 때마다 rankStep 씩 넓히고, rankAnyMs 가 지나면 아무나
+    rankBase: 3, rankStep: 2, rankStepMs: 10000, rankAnyMs: 60000,
     ...(opts.cfg || {}),
   };
   const log = opts.log || (() => {});
   const rng = opts.rng || cryptoRng;
   const { loadDeck, settle } = opts;
   const statsOf = opts.statsOf || (() => ({}));
+  const rankScore = opts.rankScore || (() => 0);              // v179 uid → 랭크 점수 (없으면 모두 0 = 먼저 온 순서)
   if (typeof loadDeck !== 'function' || typeof settle !== 'function') throw new Error('createPvp: loadDeck/settle 필요');
 
   const users = new Map();     // uid → {uid, username, conns:Set, matchId, queued, queuedAt, goneAt, unseen}
@@ -150,6 +153,7 @@ function createPvp(opts = {}) {
     for (const iv of invitesOf(uid)) if (iv.from === uid) dropInvite(iv, 'cancelled');   // v136 내가 보낸 친구 대전 신청은 취소
     if (u.queued) leaveQueue(u);                                   // 다른 대기열에 있었으면 옮긴다 (랭크전 → 일반전 전환)
     u.queued = true; u.qmode = md; u.queuedAt = Date.now(); queue.push(uid);
+    if (md === 'rank') { try { u.qscore = Number(rankScore(uid)) || 0; } catch (_) { u.qscore = 0; } }   // v179 대기열에 들어올 때 한 번 잰다
     pump();
     pushAllQueued();
     return { ok: true };
@@ -166,15 +170,40 @@ function createPvp(opts = {}) {
     for (;;) {
       queue = queue.filter(uid => { const u = users.get(uid); return u && u.queued && !u.matchId; });
       let pair = null;
-      for (const md of ['normal', 'rank']) {                        // v127 같은 대기열끼리만 (랭크전은 등급·승률 상관없이 먼저 온 순서)
-        const ready = queue.filter(uid => { const x = users.get(uid); return x.conns.size > 0 && x.qmode === md; });
-        if (ready.length >= 2) { pair = [ready[0], ready[1], md]; break; }
+      {                                                             // v127 같은 대기열끼리만. 일반전 = 먼저 온 순서
+        const ready = queue.filter(uid => { const x = users.get(uid); return x.conns.size > 0 && x.qmode === 'normal'; });
+        if (ready.length >= 2) pair = [ready[0], ready[1], 'normal'];
+      }
+      if (!pair) {                                                  // v179 랭크전 = 점수가 가까운 상대 (오래 기다릴수록 넓게)
+        const ready = queue.filter(uid => { const x = users.get(uid); return x.conns.size > 0 && x.qmode === 'rank'; });
+        const p = rankPair(ready.map(uid => users.get(uid)), Date.now());
+        if (p) pair = [p[0], p[1], 'rank'];
       }
       if (!pair) return;
       const [a, b, md] = pair;
       leaveQueue(users.get(a)); leaveQueue(users.get(b));
       startMatch(a, b, md);
     }
+  }
+
+  // v179 허용 점수 차: 기다린 시간에 따라 넓어진다 (rankAnyMs 가 지나면 무한)
+  function rankAllow(u, now) {
+    const w = now - (u.queuedAt || now);
+    if (w >= cfg.rankAnyMs) return Infinity;
+    return cfg.rankBase + cfg.rankStep * Math.floor(w / cfg.rankStepMs);
+  }
+  // 먼저 온 사람부터, 허용 범위 안에서 점수가 가장 가까운 상대를 고른다 (두 사람 중 더 오래 기다린 쪽의 범위). 반환 [uid, uid] | null
+  function rankPair(list, now) {
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i]; let best = null, bestD = Infinity;
+      for (let j = 0; j < list.length; j++) {
+        if (i === j) continue;
+        const b = list[j], d = Math.abs((a.qscore || 0) - (b.qscore || 0));
+        if (d <= Math.max(rankAllow(a, now), rankAllow(b, now)) && d < bestD) { best = b; bestD = d; }
+      }
+      if (best) return [a.uid, best.uid];
+    }
+    return null;
   }
 
   // ---------- 판 시작 ----------
@@ -518,7 +547,7 @@ function createPvp(opts = {}) {
   return {
     connect, disconnect, queueJoin, queueCancel, mulligan, emote, action, stateOf, shutdown,
     invite, respond, inviteCancel, spectate, spectateLeave, presenceOf, notify, rename,   // v136
-    _users: users, _matches: matches, _queue: () => queue, _invites: invites, _tick: tick, cfg,
+    _users: users, _matches: matches, _queue: () => queue, _rankPair: rankPair, _invites: invites, _tick: tick, cfg,
   };
 }
 

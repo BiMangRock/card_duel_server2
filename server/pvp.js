@@ -115,7 +115,9 @@ function makeHandlers(pvp) {
 }
 
 const { PVP } = require(require('path').join(__dirname, '..', 'public', 'js', 'pvp.js'));   // v147
-const core = createPvp({ cfg: { introMs: PVP.INTRO_MS }, loadDeck: pvpdb.loadDeck, settle: pvpdb.settle, statsOf: pvpdb.statsOf, log: (...a) => console.log('[pvp]', ...a) });
+const envNum = (k, d) => (process.env[k] !== undefined && Number.isFinite(Number(process.env[k])) ? Number(process.env[k]) : d);   // v179 랭크 매칭 설정
+const core = createPvp({ cfg: { introMs: PVP.INTRO_MS, rankBase: envNum('PVP_RANK_BASE', 3), rankStep: envNum('PVP_RANK_STEP', 2), rankStepMs: envNum('PVP_RANK_STEP_SEC', 10) * 1000, rankAnyMs: envNum('PVP_RANK_ANY_SEC', 60) * 1000 },
+  loadDeck: pvpdb.loadDeck, settle: pvpdb.settle, statsOf: pvpdb.statsOf, rankScore: pvpdb.rankScore, log: (...a) => console.log('[pvp]', ...a) });
 const h = makeHandlers(core);
 const router = express.Router();
 router.use('/pvp', requireAuth);
