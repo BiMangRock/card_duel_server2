@@ -4,6 +4,9 @@
 /* ---------- 왼쪽 메뉴 줄: 나무 판 + 동그란 소켓 아이콘 ---------- */
 #screen-main .mm-rail{width:236px; gap:.28rem; padding-left:calc(.7rem + env(safe-area-inset-left,0px)); padding-right:.7rem;
   background:linear-gradient(90deg, rgba(14,10,6,.92), rgba(20,14,9,.88)); border-right:1px solid rgba(201,162,39,.25);}
+/* v185 메뉴 줄 스크롤바 숨김: 가로로는 넘치지 않게, 세로 스크롤은 되지만 막대는 안 보이게 */
+#screen-main .mm-rail{overflow-x:hidden; scrollbar-width:none; -ms-overflow-style:none;}
+#screen-main .mm-rail::-webkit-scrollbar{display:none; width:0; height:0;}
 #screen-main .mm-logo{width:120px;}
 #screen-main .mm-item{width:206px; min-height:0; aspect-ratio:720/188; flex-direction:row; justify-content:flex-start; gap:0; isolation:isolate;
   padding:0 14px 6px 60px; border:0; border-radius:0; background:none; color:#f3e3bb;
