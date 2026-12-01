@@ -161,7 +161,7 @@ router.post('/quests/report', (req, res) => {
   const st = cleanStats(b.stats);
   const q = aimatch.questRef(uid, b.ref);
   if (!q.ok) return res.status(q.status).json({ error: q.error });
-  st.games = 1; st.wins = q.won ? 1 : 0; st.pvp = q.pvp; st.adv = q.adv;
+  st.games = 1; st.wins = q.won ? 1 : 0; st.pvp = q.pvp; st.adv = q.adv; st.arena = q.arena && q.won ? 1 : 0;   // v180 투기장 승리
   const allowed = new Set(q.cheats);
   const beaten = st.wins ? [...new Set((Array.isArray(b.beaten) ? b.beaten : []).map(String))].filter(id => CHEAT_IDS.has(id) && allowed.has(id)).slice(0, 26) : [];
   st.cheatWins = beaten.length ? 1 : 0;
@@ -213,4 +213,4 @@ router.post('/quests/reroll', (req, res) => {
   } catch (e) { try { db.exec('ROLLBACK'); } catch (_) {} console.error('quests/reroll 실패:', e); res.status(500).json({ error: '서버 오류가 났어요.' }); }
 });
 
-module.exports = { router, progressOut, deckNeeds };
+module.exports = { router, progressOut, deckNeeds, rowOf };

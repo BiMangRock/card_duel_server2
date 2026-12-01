@@ -30,6 +30,29 @@ function historyOf(uid) {
     .all(uid, HISTORY_SHOWN).map(r => ({ id: r.id, openedAt: r.opened_at, price: r.price, refund: r.refund, cards: JSON.parse(r.cards_json), pityHit: r.pity_hit }));
 }
 
+// 팩 count 개를 열어 컬렉션에 넣는다 (천장 갱신 · 개봉 기록 포함). 골드는 건드리지 않는다.
+//  호출하는 쪽이 연 트랜잭션 안에서 부른다 (상점 구매 · v180 투기장 보상). price = 개봉 기록에 남길 1팩 가격 (보상이면 0)
+function openPacksTx(uid, count, price = 0) {
+  const before = collectionOf(uid), owned = { ...before };
+  const st = pityOf(uid);
+  let pity = { sinceEpic: st.sinceEpic, sinceLegend: st.sinceLegend }, refund = 0;
+  const packs = [], now = Date.now();
+  const logIns = db.prepare('INSERT INTO pack_log(user_id,opened_at,price,refund,cards_json,pity_hit) VALUES (?,?,?,?,?,?)');
+  for (let i = 0; i < count; i++) {
+    const r = rollPack(CARD_POOL, owned, pity, rng);
+    pity = r.pity; refund += r.refund;
+    packs.push({ cards: r.cards, refund: r.refund, pityHit: r.pityHit });
+    logIns.run(uid, now, price, r.refund, JSON.stringify(r.cards), r.pityHit);
+  }
+  const upCol = db.prepare(`INSERT INTO collection(user_id,card_name,count) VALUES (?,?,?)
+                            ON CONFLICT(user_id,card_name) DO UPDATE SET count=excluded.count`);
+  for (const [name, n] of Object.entries(owned)) if (n !== (before[name] || 0)) upCol.run(uid, name, n);
+  db.prepare(`INSERT INTO shop_state(user_id,since_epic,since_legend,packs_opened) VALUES (?,?,?,?)
+              ON CONFLICT(user_id) DO UPDATE SET since_epic=excluded.since_epic, since_legend=excluded.since_legend, packs_opened=packs_opened+?`)
+    .run(uid, pity.sinceEpic, pity.sinceLegend, count, count);
+  return { packs, refund };
+}
+
 // ---------- 상점 정보 (상점 화면을 열 때) ----------
 router.get('/shop', (req, res) => {
   const uid = req.user.id;
@@ -58,23 +81,7 @@ router.post('/shop/open', (req, res) => {
     const cost = SHOP.PACK_PRICE * count;
     if (w.gold < cost) { db.exec('ROLLBACK'); return res.status(400).json({ error: `골드가 부족해요. (필요 ${cost} · 보유 ${w.gold})`, wallet: walletOut(w) }); }
 
-    const before = collectionOf(uid), owned = { ...before };
-    const st = pityOf(uid);
-    let pity = { sinceEpic: st.sinceEpic, sinceLegend: st.sinceLegend }, refundTotal = 0;
-    const packs = [], now = Date.now();
-    const logIns = db.prepare('INSERT INTO pack_log(user_id,opened_at,price,refund,cards_json,pity_hit) VALUES (?,?,?,?,?,?)');
-    for (let i = 0; i < count; i++) {
-      const r = rollPack(CARD_POOL, owned, pity, rng);
-      pity = r.pity; refundTotal += r.refund;
-      packs.push({ cards: r.cards, refund: r.refund, pityHit: r.pityHit });
-      logIns.run(uid, now, SHOP.PACK_PRICE, r.refund, JSON.stringify(r.cards), r.pityHit);
-    }
-    const upCol = db.prepare(`INSERT INTO collection(user_id,card_name,count) VALUES (?,?,?)
-                              ON CONFLICT(user_id,card_name) DO UPDATE SET count=excluded.count`);
-    for (const [name, n] of Object.entries(owned)) if (n !== (before[name] || 0)) upCol.run(uid, name, n);
-    db.prepare(`INSERT INTO shop_state(user_id,since_epic,since_legend,packs_opened) VALUES (?,?,?,?)
-                ON CONFLICT(user_id) DO UPDATE SET since_epic=excluded.since_epic, since_legend=excluded.since_legend, packs_opened=packs_opened+?`)
-      .run(uid, pity.sinceEpic, pity.sinceLegend, count, count);
+    const { packs, refund: refundTotal } = openPacksTx(uid, count, SHOP.PACK_PRICE);
     const upd = db.prepare('UPDATE wallets SET gold=gold-?+?, rev=rev+1, updated_at=? WHERE user_id=? AND rev=?').run(cost, refundTotal, Date.now(), uid, w.rev);
     if (!upd.changes) throw new Error('wallet changed during purchase');
     ledger(uid, -cost, 'shop'); if (refundTotal) ledger(uid, refundTotal, 'shop_refund');
@@ -87,4 +94,4 @@ router.post('/shop/open', (req, res) => {
   }
 });
 
-module.exports = { router };
+module.exports = { router, openPacksTx };

@@ -119,6 +119,7 @@ router.post('/ai/finish', (req, res) => {
       db.prepare('UPDATE wallets SET bet=0, rev=rev+1, updated_at=? WHERE user_id=? AND bet<>0').run(Date.now(), uid);
       db.exec('COMMIT'); return res.status(410).json({ error: '너무 오래된 판이라 무효가 됐어요.', wallet: walletOut(ensureWallet(uid)) });
     }
+    if (t.kind === 'arena') { db.exec('ROLLBACK'); return res.status(400).json({ error: '투기장 판은 /api/arena/finish 로 보내요.' }); }
     if (t.kind === 'adventure' && winner === 'me') { db.exec('ROLLBACK'); return res.status(400).json({ error: '모험 승리는 /api/adventure/clear 로 보내요.' }); }
     if (winner === 'me') {
       const wait = waitNeeded(t, req.user);
@@ -150,11 +151,11 @@ function questRef(uid, ref) {
   if (m[1] === 'ai') {
     const t = ticketRow(uid, m[2]);
     if (!t || t.status !== 'done') return { ok: false, status: 400, error: '끝나지 않은 판이에요.' };
-    return { ok: true, won: t.winner === 'me', pvp: 0, adv: t.kind === 'adventure' ? 1 : 0, cheats: ticketCheats(t) };
+    return { ok: true, won: t.winner === 'me', pvp: 0, adv: t.kind === 'adventure' ? 1 : 0, arena: t.kind === 'arena' ? 1 : 0, cheats: ticketCheats(t) };
   }
   const p = db.prepare('SELECT p0, p1, winner, reason, friendly FROM pvp_matches WHERE match_id=? AND (p0=? OR p1=?)').get(m[2], uid, uid);
   if (!p || p.reason === 'void' || p.friendly) return { ok: false, status: 400, error: '기록할 수 없는 판이에요.' };
-  return { ok: true, won: p.winner === uid, pvp: 1, adv: 0, cheats: [] };
+  return { ok: true, won: p.winner === uid, pvp: 1, adv: 0, arena: 0, cheats: [] };
 }
 const markReported = (uid, ref) => db.prepare('INSERT OR IGNORE INTO quest_reports(user_id,ref,at) VALUES (?,?,?)').run(uid, ref, Date.now());
 
