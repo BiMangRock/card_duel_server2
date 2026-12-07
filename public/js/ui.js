@@ -35,7 +35,7 @@ const DIFFICULTY = {
            hello:['한 잔 걸고 한 판 어때?', '이 자리는 내 단골석이라고.', '크하하, 덤벼 보게!']},
   normal2:{label:'중급2', desc:'한 수 앞을 본다', bot:BotPlayers.rule2, who:'외눈 카드꾼 그렌', face:'/images/ai/normal2.webp',
            hello:['네 패는 이미 다 보인다.', '한 수 앞을 못 보면 끝이지.', '앉아라. 오래 걸리진 않을 거다.']},
-  hard:   {label:'상급', desc:'학습한 AI (DQN)',          bot:{decide:v=>(HardAI.bot||BotPlayers.rule2).decide(v)}, who:'학습한 AI · 강화학습 DQN',
+  hard:   {label:'상급', desc:'학습한 AI (DQN)',          bot:{decide:v=>(HardAI.bot||BotPlayers.rule2).decide(v)}, who:'학습한 AI · 강화학습 DQN', foe:'상급 상대',
            hello:['수만 판을 두고 왔다.', '네 수는 이미 계산해 뒀어.', '배팅은 높을수록 재밌지.']},   // v177 학습 모델 (모델을 못 불러오면 중급2 규칙으로 대신)
 };
 // v153 터치에서 확실히 눌리는 카드 선택 (멀리건 · 발견 공용)
@@ -2713,7 +2713,7 @@ function startGame(key, opts={}){
   const tag = key==='easy' ? `승리 +${ECON.EASY_WIN}G` : mode==='bet' ? `배팅 ${fmt(game.bet)}G ${tier}%` : `보상 ${game.pool}G`;
   $('verBadge').textContent=VERSION;
   $('diffBadge').textContent=`${d.label}, ${tag}`;
-  document.querySelector('#aiHero .name').textContent=d.who || `AI ${d.label}`;   // v156 상대 이름판 · v175 캐릭터 이름
+  document.querySelector('#aiHero .name').textContent=d.foe || d.who || `AI ${d.label}`;   // v156 상대 이름판 · v175 캐릭터 이름
   $('menu').classList.add('hidden');
   updateWallet();
   const iFirst = Host.state.first===MY;
