@@ -195,7 +195,7 @@
     box.querySelector('.tk-atk').onchange = ev => { t.atk = Number(ev.target.value); changed(); };
     box.querySelector('.tk-hp').onchange = ev => { t.hp = Number(ev.target.value); changed(); };
     box.querySelectorAll('.cm-tk-kw input').forEach(cb => cb.onchange = () => { t.kw = [...box.querySelectorAll('.cm-tk-kw input:checked')].map(x => x.value); changed(); });
-    box.querySelector('.tk-file').onchange = ev => readImage(ev.target.files && ev.target.files[0], 220, d => { t.art = d; renderList(); render(); });
+    box.querySelector('.tk-file').onchange = ev => { const f = ev.target.files && ev.target.files[0]; ev.target.value = ''; cropImage(f, 176, 220, d => { t.art = d; renderList(); render(); }); };
     const clr = box.querySelector('.tk-clear'); if (clr) clr.onclick = () => { delete t.art; renderList(); render(); };
     box.querySelectorAll('.tk-sub').forEach(cb => cb.onchange = () => {
       if (cb.checked) t.summons.push({ when: cb.value, count: 1, token: newToken() }); else t.summons = t.summons.filter(c => c.when !== cb.value);
@@ -268,24 +268,72 @@
     } catch (_) {}
   }
 
-  // ---------- 그림: 브라우저에서 작게 줄여 보낸다 ----------
-  function readImage(f, max, done) {
+  // ---------- 그림: 자르기 편집 화면에서 고른 부분만 작게 줄여 보낸다 ----------
+  function onFile(ev) {
+    const f = ev.target.files && ev.target.files[0];
+    ev.target.value = '';                                          // 같은 사진을 다시 골라도 편집 화면이 다시 뜨게
+    cropImage(f, 320, 400, d => { st.image = d; if (st.edit) st.edit.clearImage = false; render(); });
+  }
+
+  // ---------- 그림 자르기 편집 화면: 끌어서 옮기고, 확대/축소해서 카드 그림 창에 들어갈 부분을 고른다 ----------
+  //   결과는 outW×outH (카드 초상화 비율 4:5) 로 잘라 줄인 그림 → 카드에서 더 잘리지 않는다
+  function cropImage(f, outW, outH, done) {
     if (!f) return;
     if (!/^image\/(png|jpeg|webp)$/.test(f.type)) { q('cmMsg').textContent = '⚠ png·jpg·webp 그림만 올릴 수 있어요'; return; }
     if (f.size > 10 * 1024 * 1024) { q('cmMsg').textContent = '⚠ 10MB 이하 그림만 올릴 수 있어요'; return; }
     const img = new Image(), url = URL.createObjectURL(f);
-    img.onload = () => {
-      const k = Math.min(1, max / Math.max(img.width, img.height));
-      const cv = document.createElement('canvas'); cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
-      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
-      let d = cv.toDataURL('image/webp', 0.82);
-      if (!d.startsWith('data:image/webp')) d = cv.toDataURL('image/jpeg', 0.85);
-      URL.revokeObjectURL(url); q('cmMsg').textContent = ''; done(d);
-    };
     img.onerror = () => { URL.revokeObjectURL(url); q('cmMsg').textContent = '⚠ 그림을 읽지 못했어요'; };
+    img.onload = () => { q('cmMsg').textContent = ''; openCropper(img, outW, outH, d => { URL.revokeObjectURL(url); if (d) done(d); }); };
     img.src = url;
   }
-  function onFile(ev) { readImage(ev.target.files && ev.target.files[0], 320, d => { st.image = d; if (st.edit) st.edit.clearImage = false; render(); }); }
+  function openCropper(img, outW, outH, done) {
+    const VW = Math.min(300, Math.round(window.innerWidth * 0.78)), VH = Math.round(VW * outH / outW);
+    const m = document.createElement('div'); m.className = 'cm-done cm-crop';
+    m.innerHTML = `<div class="cm-done-box cm-crop-box"><h4>그림 위치 정하기</h4>
+      <p class="cm-crop-tip">그림을 끌어서 옮기고, 아래 막대나 마우스 휠로 크기를 바꿔요.<br>점선 타원 안이 카드에 보이는 부분이에요.</p>
+      <div class="cm-crop-view" style="width:${VW}px;height:${VH}px"><canvas width="${VW * 2}" height="${VH * 2}" style="width:${VW}px;height:${VH}px"></canvas><i class="cm-crop-oval"></i></div>
+      <div class="cm-crop-zoom"><span>－</span><input type="range" min="0" max="1000" value="0"><span>＋</span></div>
+      <div class="cm-crop-btns"><button type="button" class="menu-btn cm-crop-reset">처음대로</button><button type="button" class="menu-btn cm-crop-cancel">취소</button><button type="button" class="menu-btn primary cm-crop-ok">이대로 쓰기</button></div></div>`;
+    document.body.appendChild(m);
+    const cv = m.querySelector('canvas'), ctx = cv.getContext('2d'), range = m.querySelector('input[type=range]');
+    const minS = Math.max(VW / img.width, VH / img.height), maxS = minS * 5;   // 최소: 창을 꽉 채움 / 최대: 5배
+    let s = minS, x = 0, y = 0;                                                // x,y = 화면 창 왼쪽 위 기준 그림 위치
+    const clamp = () => { x = Math.min(0, Math.max(VW - img.width * s, x)); y = Math.min(0, Math.max(VH - img.height * s, y)); };
+    const reset = () => { s = minS; x = (VW - img.width * s) / 2; y = (VH - img.height * s) / 2; clamp(); syncRange(); draw(); };
+    const syncRange = () => { range.value = Math.round(1000 * Math.log(s / minS) / Math.log(maxS / minS)); };
+    const draw = () => { ctx.setTransform(2, 0, 0, 2, 0, 0); ctx.fillStyle = '#171629'; ctx.fillRect(0, 0, VW, VH); ctx.imageSmoothingQuality = 'high'; ctx.drawImage(img, x, y, img.width * s, img.height * s); };
+    const zoomAt = (ns, cx, cy) => { ns = Math.min(maxS, Math.max(minS, ns)); x = cx - (cx - x) * ns / s; y = cy - (cy - y) * ns / s; s = ns; clamp(); draw(); };
+    range.oninput = () => { zoomAt(minS * Math.pow(maxS / minS, range.value / 1000), VW / 2, VH / 2); };
+    cv.addEventListener('wheel', e => { e.preventDefault(); const r = cv.getBoundingClientRect(); zoomAt(s * Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top); syncRange(); }, { passive: false });
+    const pts = new Map(); let last = null;                                     // 한 손가락: 옮기기 / 두 손가락: 확대
+    const mid = () => { const a = [...pts.values()]; return { x: (a[0].x + a[1].x) / 2, y: (a[0].y + a[1].y) / 2, d: Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y) }; };
+    cv.style.touchAction = 'none';
+    cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); last = pts.size === 2 ? mid() : { x: e.clientX, y: e.clientY }; });
+    cv.addEventListener('pointermove', e => {
+      if (!pts.has(e.pointerId)) return;
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pts.size === 2) {
+        const c = mid(), r = cv.getBoundingClientRect();
+        if (last && last.d) zoomAt(s * c.d / last.d, c.x - r.left, c.y - r.top);
+        x += c.x - last.x; y += c.y - last.y; clamp(); draw(); syncRange(); last = c;
+      } else if (pts.size === 1 && last) { x += e.clientX - last.x; y += e.clientY - last.y; clamp(); draw(); last = { x: e.clientX, y: e.clientY }; }
+    });
+    const up = e => { pts.delete(e.pointerId); last = pts.size === 1 ? { ...[...pts.values()][0] } : null; };
+    cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+    const close = d => { m.remove(); done(d); };
+    m.querySelector('.cm-crop-reset').onclick = reset;
+    m.querySelector('.cm-crop-cancel').onclick = () => close(null);
+    m.querySelector('.cm-crop-ok').onclick = () => {
+      const o = document.createElement('canvas'); o.width = outW; o.height = outH;
+      const k = outW / VW, oc = o.getContext('2d'); oc.imageSmoothingQuality = 'high';
+      oc.fillStyle = '#171629'; oc.fillRect(0, 0, outW, outH);
+      oc.drawImage(img, x * k, y * k, img.width * s * k, img.height * s * k);
+      let d = o.toDataURL('image/webp', 0.85);
+      if (!d.startsWith('data:image/webp')) d = o.toDataURL('image/jpeg', 0.88);
+      close(d);
+    };
+    reset();
+  }
 
   // ---------- 만들기 ----------
   async function create() {

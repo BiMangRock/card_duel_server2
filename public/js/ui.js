@@ -2616,7 +2616,7 @@ function buildDifficultyButtons(){
 // ---- 중급: 일반 / 배팅 선택 ----
 function openPlayMode(key='normal'){
   curKey=key;
-  $('playmodeTitle').textContent=DIFFICULTY[key].who ? `${DIFFICULTY[key].label} · ${DIFFICULTY[key].who}` : `${DIFFICULTY[key].label}`;
+  if($('playmodeTitle')) $('playmodeTitle').textContent=DIFFICULTY[key].who ? `${DIFFICULTY[key].label} · ${DIFFICULTY[key].who}` : `${DIFFICULTY[key].label}`;
   const sv=Economy.get(), pool=Economy.poolNow(sv);
   $('btnNormalMode').innerHTML='일반 모드';
   const mb=Economy.maxBet(sv);
@@ -3408,7 +3408,7 @@ async function bossResetAll(){ if(!await confirmBox('보스 목록 초기화', '
 // 난수·골드 차감·카드 지급은 전부 서버(/api/shop/open)가 한다. 여기서는 확률표를 보여 주고, 서버가 준 결과를 연출만 한다.
 let shopInfo=null, shopWorking=false;
 const RAR_CLASS = r => 'r'+RARITY_ORDER.indexOf(r);
-const cardByName = (()=>{ let m=null; return n=>{ if(!m){ m=new Map(); CARD_POOL.forEach(c=>m.set(c.name,c)); } return m.get(n); }; })();
+const cardByName = (()=>{ let m=null, len=-1; return n=>{ if(!m || len!==CARD_POOL.length){ m=new Map(); CARD_POOL.forEach(c=>m.set(c.name,c)); len=CARD_POOL.length; } return m.get(n); }; })();   // 카드를 새로 만들면(CARD_POOL 이 늘면) 다시 만든다 → 새 카드도 새로고침 없이 찾는다
 function shopCost(n){ return SHOP.PACK_PRICE*n; }
 function renderShop(){
   const info=shopInfo, gold=Economy.get().gold;
